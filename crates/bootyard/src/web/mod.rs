@@ -438,6 +438,20 @@ const APP_JS: &str = include_str!("../../static/app.js");
 const ICONS_SVG: &str = include_str!("../../static/icons.svg");
 const FAVICON_SVG: &str = include_str!("../../static/favicon.svg");
 
+/// A short hash of the embedded assets: pages link `/assets/x?v=<hash>`, so
+/// a new build is fetched at once even though assets are cached.
+pub fn asset_version() -> &'static str {
+    static V: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    V.get_or_init(|| {
+        use sha2::{Digest, Sha256};
+        let mut h = Sha256::new();
+        for a in [STYLE_CSS, HTMX_JS, APP_JS, ICONS_SVG, FAVICON_SVG] {
+            h.update(a);
+        }
+        h.finalize()[..5].iter().map(|b| format!("{b:02x}")).collect()
+    })
+}
+
 async fn asset(axum::extract::Path(file): axum::extract::Path<String>) -> Response {
     let (body, ctype) = match file.as_str() {
         "style.css" => (STYLE_CSS, "text/css; charset=utf-8"),

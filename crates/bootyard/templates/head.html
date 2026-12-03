@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light dark">
 <meta name="htmx-config" content='{"includeIndicatorStyles": false, "allowEval": false, "allowScriptTags": false, "responseHandling": [{"code": "204", "swap": false}, {"code": "[23]..", "swap": true}, {"code": "422", "swap": true}, {"code": "[45]..", "swap": false, "error": true}]}'>
-<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/assets/style.css">
-<script src="/assets/htmx.min.js" defer></script>
-<script src="/assets/app.js" defer></script>
+<link rel="icon" href="/assets/favicon.svg?v={{ crate::web::asset_version() }}" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/style.css?v={{ crate::web::asset_version() }}">
+<script src="/assets/htmx.min.js?v={{ crate::web::asset_version() }}" defer></script>
+<script src="/assets/app.js?v={{ crate::web::asset_version() }}" defer></script>
