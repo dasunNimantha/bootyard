@@ -178,20 +178,25 @@ pub fn render(m: &MenuInput) -> String {
         s.push_str(&ev("boot", &format!("&iso={}", url_path(&img.rel))));
         if it.windows {
             // wimboot (Microsoft-signed) with the files it needs, read
-            // straight from the ISO, plus bootyard's start script.
+            // straight from the ISO, plus bootyard's agent and its settings.
             let dir = m.arch.unwrap_or(Arch::X64Efi).dir();
             let rel = url_path(&img.rel);
             let _ = writeln!(s, "kernel {}/loader/{dir}/wimboot || goto failed", m.base);
             for name in ["bootmgr", "BCD", "boot.sdi"] {
                 let _ = writeln!(s, "initrd --name {name} {}/win/{name}/{rel} ||", m.base);
             }
-            for name in ["winpeshl.ini", "bootyard.cmd"] {
+            for name in ["winpeshl.ini", "bootyard.ini"] {
                 let _ = writeln!(
                     s,
                     "initrd --name {name} {}/win/{name}/{rel}?mac={} || goto failed",
                     m.base, m.mac
                 );
             }
+            let _ = writeln!(
+                s,
+                "initrd --name yard-agent.exe {}/win/yard-agent.exe/{rel} || goto failed",
+                m.base
+            );
             let _ = writeln!(
                 s,
                 "initrd --name boot.wim {}/win/boot.wim/{rel} || goto failed",
@@ -297,7 +302,7 @@ mod tests {
         // Windows images boot through wimboot.
         assert!(s.contains("kernel http://10.99.0.1/loader/x64/wimboot"));
         assert!(s.contains("initrd --name boot.wim http://10.99.0.1/win/boot.wim/win%2411.iso"));
-        assert!(s.contains("initrd --name bootyard.cmd http://10.99.0.1/win/bootyard.cmd/win%2411.iso?mac=bc-24-11-1f-be-79"));
+        assert!(s.contains("initrd --name bootyard.ini http://10.99.0.1/win/bootyard.ini/win%2411.iso?mac=bc-24-11-1f-be-79"));
         assert!(s.contains(":local\n") && s.contains("\nexit\n"));
         // Images that can't boot here are shown, not selectable.
         assert!(s.contains("item --gap   arm.iso  [ARM64 only]"));

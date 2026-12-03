@@ -16,6 +16,7 @@ pub mod library;
 pub mod menu;
 pub mod nbd;
 pub mod net;
+pub mod smb;
 pub mod state;
 pub mod tftp;
 pub mod viso;

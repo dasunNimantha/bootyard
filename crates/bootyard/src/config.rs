@@ -28,6 +28,33 @@ pub struct Config {
     pub dhcp: Dhcp,
     #[serde(default)]
     pub menu: Menu,
+    #[serde(default)]
+    pub windows: Windows,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Windows {
+    /// Port of the read-only SMB share Windows PE reads the ISO from.
+    #[serde(default = "default_smb_port")]
+    pub smb_port: u16,
+    /// Skip Windows 11's TPM, Secure Boot and RAM checks and the online
+    /// account requirement during Setup. Off unless you turn it on.
+    #[serde(default)]
+    pub bypass_win11: bool,
+}
+
+impl Default for Windows {
+    fn default() -> Self {
+        Windows {
+            smb_port: default_smb_port(),
+            bypass_win11: false,
+        }
+    }
+}
+
+fn default_smb_port() -> u16 {
+    445
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Default)]

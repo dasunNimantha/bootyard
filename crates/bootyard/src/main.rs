@@ -127,12 +127,19 @@ fn serve(path: PathBuf) -> Result<(), String> {
             .map_err(|e| format!("NBD bind {nbd_addr}: {e}"))?;
         let nbd_task = bootyard::nbd::serve(nbd_listener, Arc::new(NbdExports(shared.clone())));
 
+        let smb_password = bootyard::smb::password(&shared.cfg.state_dir)
+            .map_err(|e| format!("SMB password: {e}"))?;
+        let smb_dir = shared.cfg.iso_dir.clone();
+        let smb_port = shared.cfg.windows.smb_port;
+        let smb_task = async move { bootyard::smb::serve(&smb_dir, smb_port, &smb_password).await };
+
         let dhcp_task = dhcp::run(shared.clone());
         tokio::select! {
             r = dhcp_task => r.map_err(|e| format!("DHCP: {e}")),
             r = tftp_task => r.map_err(|e| format!("TFTP: {e}")),
             r = http_task => r.map_err(|e| format!("HTTP: {e}")),
             r = nbd_task => r.map_err(|e| format!("NBD: {e}")),
+            r = smb_task => r.map_err(|e| format!("SMB: {e}")),
             _ = tokio::signal::ctrl_c() => { tracing::info!("stopping"); Ok(()) }
         }
     })

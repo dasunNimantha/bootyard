@@ -209,15 +209,18 @@ async fn win_file(
         return StatusCode::NOT_FOUND.into_response();
     };
     match file.as_str() {
-        "winpeshl.ini" => text(
-            "[LaunchApps]\r\n%SYSTEMROOT%\\System32\\cmd.exe, /c %SYSTEMROOT%\\System32\\bootyard.cmd\r\n"
-                .into(),
-        ),
-        "bootyard.cmd" => {
-            let mac = q.get("mac").and_then(|m| parse_mac(m));
-            s.event(mac, None, "win-script", path.clone());
-            text(crate::windows::start_script(&s, &path))
+        "winpeshl.ini" => text(crate::windows::WINPESHL.into()),
+        "bootyard.ini" => {
+            let mac = q.get("mac").cloned().unwrap_or_default();
+            s.event(parse_mac(&mac), None, "win-boot", path.clone());
+            let pw = crate::smb::password(&s.cfg.state_dir).unwrap_or_default();
+            text(crate::windows::agent_ini(&s, &path, &mac, &pw))
         }
+        "yard-agent.exe" => (
+            [(header::CONTENT_TYPE, "application/octet-stream")],
+            crate::windows::AGENT_X86_64,
+        )
+            .into_response(),
         name => {
             let Some((_, ex)) = ready.analysis.win_files.iter().find(|(n, _)| n == name) else {
                 return StatusCode::NOT_FOUND.into_response();
