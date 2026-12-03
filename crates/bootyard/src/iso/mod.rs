@@ -69,6 +69,10 @@ pub struct Analysis {
     /// command lines get the hook's `rdinit=`).
     #[serde(skip)]
     pub configs: Vec<(FileRef, String)>,
+    /// Windows: the files wimboot needs, by name (`bootmgr`, `BCD`,
+    /// `boot.sdi`, `boot.wim`), as extents of the ISO.
+    #[serde(skip)]
+    pub win_files: Vec<(String, Vec<(u64, u64)>)>,
 }
 
 impl Analysis {
@@ -252,7 +256,19 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
                 }
             }
         }
+        let mut win_files = Vec::new();
+        for (name, p) in [
+            ("bootmgr", "/bootmgr"),
+            ("BCD", "/boot/bcd"),
+            ("boot.sdi", "/boot/boot.sdi"),
+            ("boot.wim", "/sources/boot.wim"),
+        ] {
+            if let Some(ex) = udf_extents(&mut udf, p) {
+                win_files.push((name.to_string(), ex));
+            }
+        }
         return Ok(Analysis {
+            win_files,
             volume,
             kind: Kind::Windows,
             family: None,
@@ -316,6 +332,7 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
             efi_unsigned,
             initrds: Vec::new(),
             configs: Vec::new(),
+            win_files: Vec::new(),
         });
     }
     let mut initrds = Vec::new();
@@ -339,7 +356,24 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
         efi_unsigned,
         initrds,
         configs,
+        win_files: Vec::new(),
     })
+}
+
+/// A file's extents (offset, length) in a UDF tree.
+fn udf_extents(
+    udf: &mut hadris_udf::sync::UdfFs<FileDevice>,
+    path: &str,
+) -> Option<Vec<(u64, u64)>> {
+    let real = find_ci(udf, path)?;
+    let (id, t, len) = node_of(udf, &real)?;
+    if t != FileType::File {
+        return None;
+    }
+    let mut ex = [Extent::new(0, 0); 64];
+    let n = udf.extents(id, 0, &mut ex).ok()?;
+    let v: Vec<(u64, u64)> = ex[..n].iter().map(|e| (e.offset(), e.len())).collect();
+    (v.iter().map(|e| e.1).sum::<u64>() >= len).then_some(v)
 }
 
 /// Whether a PE/COFF image carries an Authenticode signature (a non-empty

@@ -47,7 +47,16 @@ for step in "${parts[@]}"; do
 	set -- $step
 	cmd=${1:-}; shift || true
 	case "$cmd" in
-	start) qm stop "$VMID" >/dev/null 2>&1; qm start "$VMID" >/dev/null 2>&1; record & log "start VM $VMID (fresh)" ;;
+	start)
+		qm stop "$VMID" >/dev/null 2>&1
+		ok=0
+		for i in 1 2 3 4 5 6 7 8 9 10; do
+			qm start "$VMID" >/dev/null 2>&1
+			qm status "$VMID" | grep -q running && { ok=1; break; }
+			sleep 2
+		done
+		[ $ok = 1 ] || { log "FAILED to start VM $VMID"; rm -f "$OUT/.rec"; exit 1; }
+		record & log "start VM $VMID (fresh)" ;;
 	stop) qm stop "$VMID" >/dev/null 2>&1; log "stop" ;;
 	wait)
 		re=$1; secs=${2:-120}; end=$(( $(date +%s) + secs )); ok=0

@@ -25,6 +25,7 @@ pub fn router(shared: Arc<Shared>) -> Router {
         .route("/event", get(event))
         .route("/iso/{*path}", get(iso).head(iso))
         .route("/loader/{arch}/{file}", get(loader))
+        .route("/win/{file}/{*path}", get(win_file).head(win_file))
         .with_state(shared)
 }
 
@@ -102,9 +103,14 @@ async fn boot_script(
                 Status::Copying => Err("still copying".into()),
                 Status::Failed(e) => Err(short(e)),
             };
+            let windows = matches!(
+                &it.status,
+                Status::Ready(r) if r.analysis.kind == crate::iso::Kind::Windows
+            );
             MenuItem {
                 image: it.image,
                 state,
+                windows,
             }
         })
         .collect();
@@ -186,6 +192,40 @@ async fn loader(
     };
     let _ = s;
     ([(header::CONTENT_TYPE, "application/efi")], data).into_response()
+}
+
+/// Files for booting Windows: the ISO's own (from their UDF extents) and the
+/// two bootyard adds (`winpeshl.ini` starts `bootyard.cmd` instead of Setup).
+async fn win_file(
+    State(s): State<Arc<Shared>>,
+    method: Method,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+    Path((file, path)): Path<(String, String)>,
+) -> Response {
+    let lib = s.library.clone();
+    let p = path.clone();
+    let Ok(Some((iso, ready))) = tokio::task::spawn_blocking(move || lib.ready(&p)).await else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match file.as_str() {
+        "winpeshl.ini" => text(
+            "[LaunchApps]\r\n%SYSTEMROOT%\\System32\\cmd.exe, /c %SYSTEMROOT%\\System32\\bootyard.cmd\r\n"
+                .into(),
+        ),
+        "bootyard.cmd" => {
+            let mac = q.get("mac").and_then(|m| parse_mac(m));
+            s.event(mac, None, "win-script", path.clone());
+            text(crate::windows::start_script(&s, &path))
+        }
+        name => {
+            let Some((_, ex)) = ready.analysis.win_files.iter().find(|(n, _)| n == name) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            let image = Arc::new(crate::viso::VirtualImage::from_extents(ex));
+            serve_virtual(iso, image, &method, &headers).await
+        }
+    }
 }
 
 fn short(e: &str) -> String {

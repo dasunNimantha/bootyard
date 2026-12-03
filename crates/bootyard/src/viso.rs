@@ -56,6 +56,25 @@ impl VirtualImage {
         v
     }
 
+    /// A file made of extents of the base (offset, length), in order.
+    pub fn from_extents(extents: &[(u64, u64)]) -> Self {
+        let mut v = VirtualImage {
+            segs: Vec::new(),
+            len: 0,
+        };
+        for &(off, len) in extents {
+            if len > 0 {
+                v.segs.push(Segment {
+                    start: v.len,
+                    len,
+                    src: Source::Base(off),
+                });
+                v.len += len;
+            }
+        }
+        v
+    }
+
     pub fn len(&self) -> u64 {
         self.len
     }
