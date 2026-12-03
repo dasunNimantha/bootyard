@@ -10,14 +10,14 @@
       <a href="/events"{% if l.active == "events" %} aria-current="page"{% endif %}><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#activity"></use></svg> Boot events</a>
       <a href="/settings"{% if l.active == "settings" %} aria-current="page"{% endif %}><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#settings"></use></svg> Settings</a>
     </nav>
-    <div class="side-foot">
+    {% if l.auth %}<div class="side-foot">
       <span class="avatar">{{ l.initial }}</span>
-      <span class="who"><b>{{ l.user }}</b><span class="small">Administrator</span></span>
-      {% if l.auth %}<form method="post" action="/logout">
+      <span class="who-box"><b>{{ l.user }}</b><span class="small">Administrator</span></span>
+      <form method="post" action="/logout">
         <input type="hidden" name="csrf" value="{{ l.csrf }}">
         <button type="submit" class="icon-btn" title="Log out" aria-label="Log out"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#logout"></use></svg></button>
-      </form>{% endif %}
-    </div>
+      </form>
+    </div>{% endif %}
     <div class="version">v{{ l.version }}</div>
   </aside>
   <div class="content">

@@ -313,7 +313,7 @@ async fn boot_once_writes_the_next_file_and_checks_the_image() {
     );
     let (_, html, _) = app.page(&format!("/machines/{MAC}")).await;
     assert!(
-        html.contains("The next boot starts <b>test.iso</b>"),
+        html.contains("Next network boot starts <b>test.iso</b>"),
         "{html}"
     );
     // The boot menu uses it once.
@@ -383,7 +383,9 @@ async fn pages_render() {
     let (s, html, _) = app.page("/").await;
     assert_eq!(s, StatusCode::OK);
     assert!(html.contains("hx-get=\"/live?page=1\"") && html.contains("hx-trigger=\"every 2s\""));
-    assert!(html.contains("seen today") && html.contains("Boot server") && html.contains("10.99.0.1"));
+    assert!(
+        html.contains("seen today") && html.contains("Boot server") && html.contains("10.99.0.1")
+    );
     let (s, html, _) = app.page("/live").await;
     assert_eq!(s, StatusCode::OK);
     assert!(!html.contains("<html"), "a fragment");
@@ -395,7 +397,7 @@ async fn pages_render() {
     let (s, html, _) = app.page("/images").await;
     assert_eq!(s, StatusCode::OK);
     assert!(
-        html.contains("test.iso") && html.contains("ready"),
+        html.contains("test.iso") && html.contains("Boots on"),
         "{html}"
     );
 
@@ -417,16 +419,16 @@ async fn pages_render() {
     }
     let (s, html, _) = app.page(&format!("/events?client={MAC}")).await;
     assert_eq!(s, StatusCode::OK);
-    assert!(html.contains("Page 1 of 2") && html.contains("file59") && !html.contains("file5<"));
+    assert!(html.contains("Page 1 of 3") && html.contains("file59") && !html.contains("file5<"));
     let (_, html, _) = app
-        .page(&format!("/events?client={}&page=2", enc(MAC)))
+        .page(&format!("/events?client={}&page=3", enc(MAC)))
         .await;
     assert!(
-        html.contains("Page 2 of 2") && html.contains("file0<"),
+        html.contains("Page 3 of 3") && html.contains("file0<"),
         "{html}"
     );
     let (_, html, _) = app.page("/events?client=10.0.0.1").await;
-    assert!(html.contains("No events."));
+    assert!(html.contains("No events") && html.contains("Nothing matches"));
 
     let (s, _, h) = app.page("/settings").await;
     assert_eq!(

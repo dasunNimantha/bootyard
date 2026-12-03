@@ -111,8 +111,8 @@ p { margin: 0; }
 .nav .count { margin-left: auto; font-size: 11.5px; background: var(--surface-2); padding: 0 7px; border-radius: 999px; }
 .side-foot { margin-top: auto; border-top: 1px solid var(--border); padding-top: 12px; display: flex; align-items: center; gap: 10px; }
 .avatar { width: 30px; height: 30px; border-radius: 50%; background: var(--surface-2); color: var(--text); border: 1px solid var(--border); display: grid; place-items: center; font-weight: 600; font-size: 13px; text-transform: uppercase; }
-.side-foot .who { flex: 1; min-width: 0; line-height: 1.2; }
-.side-foot .who b { color: var(--text); font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; }
+.side-foot .who-box { flex: 1; min-width: 0; line-height: 1.2; }
+.side-foot .who-box b { color: var(--text); font-weight: 600; display: block; overflow: hidden; text-overflow: ellipsis; }
 .side-foot form { margin: 0; }
 .icon-btn {
   display: inline-grid; place-items: center; width: 34px; height: 34px; border-radius: 8px;
@@ -518,3 +518,58 @@ select option { background: var(--surface); color: var(--text); }
 /* Native checkboxes and radios in the accent colour. */
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); width: 16px; height: 16px; margin-top: 2px; flex: none; }
 .card.narrow { max-width: 720px; }
+
+/* ---------- review pass ---------- */
+/* MACs and addresses: monospace, but not heavy. */
+.mono, code { font-weight: 450; }
+.share-name.mono, .who { font-family: var(--mono); font-size: 13px; font-weight: 500; color: var(--text); }
+a.who:hover { color: var(--accent); }
+.who.plain { color: var(--muted); }
+/* Long values: one line, full text on hover. */
+td.detail { font-family: var(--mono); font-size: 12.5px; color: var(--muted); max-width: 0; width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.badge.clip { max-width: 260px; overflow: hidden; text-overflow: ellipsis; display: inline-block; vertical-align: middle; }
+.img-name { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.images td.name-cell { max-width: 0; width: 46%; }
+.name-cell .path { display: flex; gap: 5px; align-items: center; }
+.err-line { margin-top: 4px; }
+/* Breadcrumbs and page meta. */
+.crumbs { display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
+.crumbs a { color: var(--muted); }
+.crumbs a:hover { color: var(--accent); }
+.meta-row { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; color: var(--muted); font-size: 13.5px; margin-top: 6px; }
+hr.sep { border: 0; border-top: 1px solid var(--border); margin: 4px 0; width: 100%; }
+.callout .push { margin-left: auto; }
+.callout.info { align-items: center; }
+.label { font-weight: 600; font-size: 13.5px; }
+.danger-zone { border-color: color-mix(in srgb, var(--bad) 35%, var(--border)); }
+.danger-zone .card-head h2 { color: var(--bad-text); }
+/* Toolbars with filters. */
+.toolbar .check, label.check { display: inline-flex; gap: 8px; align-items: center; font-size: 13.5px; color: var(--muted); cursor: pointer; }
+.toolbar-end { margin-left: auto; }
+.field-inline select { min-width: 240px; }
+/* Switch rows (settings). */
+.switch-list { display: grid; gap: 10px; }
+.switch-row { display: flex; gap: 16px; align-items: center; justify-content: space-between; padding: 12px 14px; border: 1px solid var(--border); border-radius: 9px; cursor: pointer; }
+.switch-row:hover { border-color: var(--border-strong); }
+.switch-row .t { display: flex; flex-direction: column; gap: 2px; }
+.switch-row .t b { font-weight: 550; }
+.switch-row .t small { color: var(--muted); font-size: 12.5px; }
+.switch input[type="checkbox"] { width: 0; height: 0; margin: 0; }
+/* Phones: stacked rows wrap instead of running off the screen. */
+@media (max-width: 760px) {
+  table.stack td.detail, table.images td.name-cell { max-width: none; width: auto; white-space: normal; overflow-wrap: anywhere; }
+  .img-name { white-space: normal; overflow-wrap: anywhere; }
+  table.stack td { flex-wrap: wrap; }
+  .toolbar-end { margin-left: 0; width: 100%; }
+  .field-inline, .field-inline select { width: 100%; min-width: 0; }
+}
+.fields-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px 20px; }
+@media (max-width: 760px) { .fields-2 { grid-template-columns: 1fr; } }
+.switch-row, .switch-row .t small, label.check, .toolbar label { font-weight: 400; }
+.switch-row .t b { font-weight: 600; }
+.radio-card { font-weight: 600; }
+.radio-card small { font-weight: 400; }
+select, input, textarea { font-weight: 400; }
+h1 .mono { font-size: .9em; font-weight: 650; letter-spacing: -.01em; }
+.version { margin-top: auto; }
+.side-foot ~ .version { margin-top: 0; }

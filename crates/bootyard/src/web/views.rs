@@ -142,8 +142,10 @@ pub struct ImageRow {
     pub folder: String,
     pub size: String,
     pub kind: String,
+    /// The Linux family (how it finds its root), if known.
+    pub family: String,
     pub firmware: String,
-    /// "ok", "unsigned: ..." or "" (no UEFI).
+    /// Why Secure Boot must be off, or "" (fine, or no UEFI).
     pub secure_boot: String,
     pub sb_ok: bool,
     /// "ready", "copying" or "failed".
@@ -157,6 +159,7 @@ pub struct ImagesPage {
     pub l: Layout,
     pub rows: Vec<ImageRow>,
     pub iso_dir: String,
+    pub total_size: String,
 }
 
 pub struct MachineRow {
@@ -188,6 +191,8 @@ pub struct MachinePage {
     pub ip: String,
     pub first_seen: String,
     pub last_seen: String,
+    pub last_seen_ago: String,
+    pub last_stage: String,
     pub global_default: String,
     pub defaults: Vec<Choice>,
     pub images: Vec<Choice>,
@@ -203,6 +208,7 @@ pub struct EventsPage {
     pub events: Vec<EventView>,
     pub clients: Vec<Choice>,
     pub client_enc: String,
+    pub quiet: bool,
     pub page: i64,
     pub pages: i64,
     pub total: i64,

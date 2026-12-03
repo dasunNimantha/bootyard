@@ -474,38 +474,41 @@ impl Store {
 
     /// Events newest first, optionally of one client only.
     pub fn events(&self, client: Option<&str>, limit: i64, offset: i64) -> Result<Vec<EventRow>> {
+        self.events_where(client, false, limit, offset)
+    }
+
+    /// Like [`Store::events`]; `hide_leases` leaves out address-only DHCP
+    /// leases (machines that didn't ask to boot).
+    pub fn events_where(
+        &self,
+        client: Option<&str>,
+        hide_leases: bool,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<EventRow>> {
         let conn = self.conn();
-        let rows = match client {
-            Some(c) => {
-                let mut st = conn.prepare(
-                    "SELECT id, at, client, stage, detail FROM events WHERE client = ?1
-                     ORDER BY id DESC LIMIT ?2 OFFSET ?3",
-                )?;
-                st.query_map(params![c, limit, offset], event_row)?
-                    .collect::<rusqlite::Result<_>>()?
-            }
-            None => {
-                let mut st = conn.prepare(
-                    "SELECT id, at, client, stage, detail FROM events
-                     ORDER BY id DESC LIMIT ?1 OFFSET ?2",
-                )?;
-                st.query_map(params![limit, offset], event_row)?
-                    .collect::<rusqlite::Result<_>>()?
-            }
-        };
+        let mut st = conn.prepare(
+            "SELECT id, at, client, stage, detail FROM events
+             WHERE (?1 IS NULL OR client = ?1) AND (?2 = 0 OR stage != 'dhcp-lease')
+             ORDER BY id DESC LIMIT ?3 OFFSET ?4",
+        )?;
+        let rows = st
+            .query_map(params![client, hide_leases, limit, offset], event_row)?
+            .collect::<rusqlite::Result<_>>()?;
         Ok(rows)
     }
 
     pub fn event_count(&self, client: Option<&str>) -> Result<i64> {
-        let conn = self.conn();
-        Ok(match client {
-            Some(c) => {
-                conn.query_row("SELECT COUNT(*) FROM events WHERE client = ?1", [c], |r| {
-                    r.get(0)
-                })?
-            }
-            None => conn.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))?,
-        })
+        self.event_count_where(client, false)
+    }
+
+    pub fn event_count_where(&self, client: Option<&str>, hide_leases: bool) -> Result<i64> {
+        Ok(self.conn().query_row(
+            "SELECT COUNT(*) FROM events
+             WHERE (?1 IS NULL OR client = ?1) AND (?2 = 0 OR stage != 'dhcp-lease')",
+            params![client, hide_leases],
+            |r| r.get(0),
+        )?)
     }
 }
 

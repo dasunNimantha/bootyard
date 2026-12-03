@@ -19,9 +19,10 @@
         <label class="radio-card"><input type="radio" name="mode" value="off"{% if dhcp_mode == "off" %} checked{% endif %}><span>Off<small>Your DHCP server points machines here itself (next-server / boot file).</small></span></label>
       </div></div>
   </fieldset>
-  <fieldset class="card card-pad form-grid"{% if !editable %} disabled{% endif %}>
-    <h2>Address pool <span class="pill">full mode</span></h2>
-    <div class="grid two-col">
+  <fieldset class="card card-pad form-grid" data-requires="mode=full" data-hide{% if !editable %} disabled{% endif %}>
+    <h2>Address pool</h2>
+    <p class="hint">bootyard hands out these addresses to every machine on the network.</p>
+    <div class="fields-2">
       <div class="field"><label for="n-first">IP pool (begin)</label><input id="n-first" name="range_first" value="{{ range_first }}" placeholder="e.g. 192.168.1.200" inputmode="decimal"></div>
       <div class="field"><label for="n-last">IP pool (end)</label><input id="n-last" name="range_last" value="{{ range_last }}" placeholder="e.g. 192.168.1.219" inputmode="decimal"></div>
       <div class="field"><label for="n-mask">Subnet mask</label><input id="n-mask" name="netmask" value="{{ netmask }}" placeholder="{{ netmask_auto }} (the interface's)" inputmode="decimal"></div>
@@ -33,7 +34,7 @@
   </fieldset>
   <fieldset class="card card-pad form-grid"{% if !editable %} disabled{% endif %}>
     <h2>Ports and TFTP</h2>
-    <div class="grid two-col">
+    <div class="fields-2">
       <div class="field"><label for="n-http">HTTP port</label><input id="n-http" name="http_port" value="{{ http_port }}" inputmode="numeric"><span class="hint">Boot menu, images and Windows files.</span></div>
       <div class="field"><label for="n-nbd">NBD port</label><input id="n-nbd" name="nbd_port" value="{{ nbd_port }}" inputmode="numeric"><span class="hint">Linux live systems read their ISO from here.</span></div>
       <div class="field"><label for="n-smb">SMB port</label><input id="n-smb" name="smb_port" value="{{ smb_port }}" inputmode="numeric"><span class="hint">Windows Setup reads its ISO from here. Windows only connects to 445.</span></div>
@@ -67,9 +68,9 @@
     <input type="hidden" name="csrf" value="{{ l.csrf }}">
     <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
       <h2>Windows Setup</h2>
-      <div class="toggles one">
-        <label class="toggle"><input type="checkbox" name="bypass_hw"{% if bypass_hw %} checked{% endif %}><span class="t">Bypass hardware check<small>Windows 11 installs without TPM 2.0, Secure Boot or 4 GB of RAM.</small></span></label>
-        <label class="toggle"><input type="checkbox" name="bypass_nro"{% if bypass_nro %} checked{% endif %}><span class="t">Bypass NRO<small>Windows 11 can be set up without a network connection or Microsoft account. Not used when an answer file is set.</small></span></label>
+      <div class="switch-list">
+        <label class="switch-row"><span class="t"><b>Bypass hardware check</b><small>Windows 11 installs without TPM 2.0, Secure Boot or 4 GB of RAM.</small></span><span class="switch"><input type="checkbox" name="bypass_hw" role="switch"{% if bypass_hw %} checked{% endif %}><span class="track"></span></span></label>
+        <label class="switch-row"><span class="t"><b>Bypass NRO</b><small>Windows 11 can be set up without a network connection or Microsoft account. Not used when an answer file is set.</small></span><span class="switch"><input type="checkbox" name="bypass_nro" role="switch"{% if bypass_nro %} checked{% endif %}><span class="track"></span></span></label>
       </div>
       <div class="field"><label for="w-ans">Answer file (unattended install)</label>
         <select id="w-ans" name="answer">{% for c in answers %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
@@ -103,11 +104,11 @@
     <input type="hidden" name="csrf" value="{{ l.csrf }}">
     <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
       <h2>Admin UI</h2>
-      <div class="toggles one"><label class="toggle"><input type="checkbox" name="auth"{% if auth %} checked{% endif %}><span class="t">Login required<small>Off: anyone who can reach this page can use it.</small></span></label></div>
-      {% if !has_admin %}<div class="callout info"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>To turn the login on, create the admin account:</span></div>
+      <label class="switch-row"><span class="t"><b>Login required</b><small>Off: anyone who can reach this page can use it.</small></span><span class="switch"><input type="checkbox" name="auth" role="switch"{% if auth %} checked{% endif %}><span class="track"></span></span></label>
+      {% if !has_admin %}<div class="form-grid" data-requires="auth" data-hide><div class="callout info"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>To turn the login on, create the admin account:</span></div>
       <div class="field"><label for="ac-u">Username</label><input id="ac-u" name="username" value="admin" maxlength="64" autocomplete="username"></div>
       <div class="field"><label for="ac-p">Password</label><input id="ac-p" type="password" name="password" minlength="12" autocomplete="new-password"><span class="hint">At least 12 characters.</span></div>
-      <div class="field"><label for="ac-p2">Repeat password</label><input id="ac-p2" type="password" name="password2" minlength="12" autocomplete="new-password"></div>{% endif %}
+      <div class="field"><label for="ac-p2">Repeat password</label><input id="ac-p2" type="password" name="password2" minlength="12" autocomplete="new-password"></div></div>{% endif %}
       <div class="field"><label for="ac-h">Session length (hours)</label><input id="ac-h" name="session_hours" value="{{ session_hours }}" inputmode="numeric"></div>
       <div class="field"><label for="ac-allow">Allowed addresses</label><textarea id="ac-allow" name="allow" rows="4" class="mono small" placeholder="Everyone. One address or network per line, e.g. 192.168.1.0/24">{{ allow }}</textarea><span class="hint">Only these can open the admin UI. Your address is {{ my_ip }}.</span></div>
       <div><button class="btn primary" type="submit">Save</button></div>

@@ -21,7 +21,7 @@ use crate::state::{mac_str, parse_mac};
 use crate::store::{EventRow, Machine};
 
 const LIVE_EVENTS: i64 = 5;
-const PAGE_EVENTS: i64 = 50;
+const PAGE_EVENTS: i64 = 25;
 const MAX_NAME: usize = 64;
 const MAX_NOTE: usize = 500;
 
@@ -76,10 +76,20 @@ fn recent_events(
     limit: i64,
     offset: i64,
 ) -> Result<Vec<EventView>, crate::store::StoreError> {
+    recent_events_where(st, client, false, limit, offset)
+}
+
+fn recent_events_where(
+    st: &Shared,
+    client: Option<&str>,
+    quiet: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<EventView>, crate::store::StoreError> {
     let machines = st.store.machines()?;
     let names = names(&machines);
     let macs: std::collections::HashSet<String> = machines.into_iter().map(|m| m.mac).collect();
-    let rows = st.store.events(client, limit, offset)?;
+    let rows = st.store.events_where(client, quiet, limit, offset)?;
     Ok(event_views(rows, &names, &|c| macs.contains(c)))
 }
 
@@ -242,6 +252,7 @@ fn image_row(it: Item) -> ImageRow {
         folder: it.image.folder().to_string(),
         size: views::fmt_size(it.image.size),
         kind: String::new(),
+        family: String::new(),
         firmware: String::new(),
         secure_boot: String::new(),
         sb_ok: false,
@@ -251,14 +262,17 @@ fn image_row(it: Item) -> ImageRow {
     match &it.status {
         Status::Ready(r) => {
             let a = &r.analysis;
-            row.kind = match (a.kind, a.family) {
-                (crate::iso::Kind::Windows, _) => "Windows".into(),
-                (crate::iso::Kind::Linux, Some(f)) if f != crate::iso::Family::Unknown => {
-                    format!("Linux ({})", family_name(f))
-                }
-                (crate::iso::Kind::Linux, _) => "Linux".into(),
-                (crate::iso::Kind::Other, _) => "other".into(),
-            };
+            row.kind = match a.kind {
+                crate::iso::Kind::Windows => "Windows",
+                crate::iso::Kind::Linux => "Linux",
+                crate::iso::Kind::Other => "Other",
+            }
+            .into();
+            if let (crate::iso::Kind::Linux, Some(f)) = (a.kind, a.family)
+                && f != crate::iso::Family::Unknown
+            {
+                row.family = family_name(f).into();
+            }
             let mut fw: Vec<String> = Vec::new();
             if a.bios {
                 fw.push("BIOS".into());
@@ -275,7 +289,10 @@ fn image_row(it: Item) -> ImageRow {
                     row.sb_ok = true;
                 } else {
                     let u: Vec<String> = a.efi_unsigned.iter().map(|x| x.to_string()).collect();
-                    row.secure_boot = format!("unsigned ({})", u.join(", "));
+                    row.secure_boot = format!(
+                        "Its {} boot loader isn't signed: turn Secure Boot off to boot it on UEFI",
+                        u.join(", ")
+                    );
                 }
             }
         }
@@ -301,13 +318,12 @@ fn family_name(f: crate::iso::Family) -> &'static str {
 }
 
 pub async fn images(State(st): State<Shared>, Extension(sess): Extension<Authed>) -> Response {
-    let rows = library_items(&st)
-        .await
-        .into_iter()
-        .map(image_row)
-        .collect();
+    let items = library_items(&st).await;
+    let total: u64 = items.iter().map(|i| i.image.size).sum();
+    let rows: Vec<ImageRow> = items.into_iter().map(image_row).collect();
     views::render(&ImagesPage {
         l: Layout::new(&st, &sess, "images"),
+        total_size: views::fmt_size(total),
         rows,
         iso_dir: st.boot.cfg().iso_dir.display().to_string(),
     })
@@ -370,7 +386,7 @@ async fn machine_view(st: &Shared, sess: &Authed, mac: &str, error: Option<Strin
         Ok(None) => return not_found(),
         Err(e) => return server_error(e),
     };
-    let events = match recent_events(st, Some(mac), 30, 0) {
+    let events = match recent_events(st, Some(mac), 10, 0) {
         Ok(e) => e,
         Err(e) => return server_error(e),
     };
@@ -442,6 +458,8 @@ async fn machine_view(st: &Shared, sess: &Authed, mac: &str, error: Option<Strin
             ip: opt(&m.last_ip),
             first_seen: views::fmt_time(m.first_seen),
             last_seen: views::fmt_time(m.last_seen),
+            last_seen_ago: views::ago(m.last_seen, crate::store::now()),
+            last_stage: views::stage_label(&m.last_stage, "").0,
             global_default: default_label(&st.boot.cfg().menu.default),
             defaults,
             images,
@@ -672,6 +690,9 @@ pub struct EventsQuery {
     client: String,
     #[serde(default)]
     page: Option<i64>,
+    /// "1": leave out address-only leases.
+    #[serde(default)]
+    quiet: String,
 }
 
 pub async fn events(
@@ -682,16 +703,18 @@ pub async fn events(
     let client: String = q.client.trim().chars().take(64).collect();
     let client = mac_param(&client).unwrap_or(client);
     let filter = (!client.is_empty()).then_some(client.as_str());
-    let total = match st.store.event_count(filter) {
+    let quiet = q.quiet == "1";
+    let total = match st.store.event_count_where(filter, quiet) {
         Ok(n) => n,
         Err(e) => return server_error(e),
     };
     let pages = ((total + PAGE_EVENTS - 1) / PAGE_EVENTS).max(1);
     let page = q.page.unwrap_or(1).clamp(1, pages);
-    let events = match recent_events(&st, filter, PAGE_EVENTS, (page - 1) * PAGE_EVENTS) {
-        Ok(e) => e,
-        Err(e) => return server_error(e),
-    };
+    let events =
+        match recent_events_where(&st, filter, quiet, PAGE_EVENTS, (page - 1) * PAGE_EVENTS) {
+            Ok(e) => e,
+            Err(e) => return server_error(e),
+        };
     let machines = match st.store.machines() {
         Ok(m) => m,
         Err(e) => return server_error(e),
@@ -722,6 +745,7 @@ pub async fn events(
         events,
         clients,
         client_enc: views::urlenc(&client),
+        quiet,
         page,
         pages,
         total,

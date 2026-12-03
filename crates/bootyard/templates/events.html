@@ -1,22 +1,25 @@
 {% extends "app.html" %}
 {% block content %}
-<div class="page-head"><div><h1>Boot events</h1><p class="sub">{{ total }} event{% if total != 1 %}s{% endif %}, newest first</p></div></div>
+<div class="page-head"><div><h1>Boot events</h1><p class="sub">Every step machines took while booting, newest first.</p></div></div>
 <div class="card">
-  <form method="get" action="/events" class="toolbar">
-    <select name="client" aria-label="Machine">{% for c in clients %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
-    <button class="btn" type="submit">Show</button>
+  <form method="get" action="/events" class="toolbar" data-autosubmit>
+    <label class="field-inline"><span class="sr-only">Machine</span>
+      <select name="client" aria-label="Machine">{% for c in clients %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select></label>
+    <label class="check"><input type="checkbox" name="quiet" value="1"{% if quiet %} checked{% endif %}> Hide address-only leases</label>
+    <noscript><button class="btn sm" type="submit">Apply</button></noscript>
+    <span class="toolbar-end small muted">{{ total }} event{% if total != 1 %}s{% endif %}</span>
   </form>
-  {% if events.is_empty() %}<p class="card-pad muted small">No events.</p>{% else %}
-  <div class="table-wrap"><table class="stack">
+  {% if events.is_empty() %}<div class="empty"><div class="ico"><svg class="i lg" aria-hidden="true"><use href="/assets/icons.svg#activity"></use></svg></div><h3>No events</h3><p>{% if quiet || !client_enc.is_empty() %}Nothing matches these filters.{% else %}Start a machine from the network and its boot steps show up here.{% endif %}</p></div>{% else %}
+  <div class="table-wrap"><table class="stack events">
     <thead><tr><th>When</th><th>Machine</th><th>Step</th><th>Detail</th></tr></thead>
-    <tbody>{% for e in events %}<tr><td class="small nowrap" title="{{ e.ago }}">{{ e.at }}</td><td>{% if let Some(m) = e.mac %}<a class="share-name" href="/machines/{{ m }}">{{ e.who }}</a>{% else %}<span class="mono small">{{ e.who }}</span>{% endif %}</td><td><span class="badge {{ e.tone }}" title="{{ e.stage }}">{{ e.label }}</span></td><td class="mono small muted">{{ e.detail }}</td></tr>{% endfor %}</tbody>
+    <tbody>{% include "event_rows.html" %}</tbody>
   </table></div>
-  {% endif %}
-  {% if pages > 1 %}
-  <nav class="pager card-pad" aria-label="Pages">
-    {% if page > 1 %}<a class="btn ghost" href="/events?client={{ client_enc }}&amp;page={{ page - 1 }}">Newer</a>{% endif %}
+  <nav class="pager-bar" aria-label="Event pages">
     <span class="small muted">Page {{ page }} of {{ pages }}</span>
-    {% if page < pages %}<a class="btn ghost" href="/events?client={{ client_enc }}&amp;page={{ page + 1 }}">Older</a>{% endif %}
+    <span class="pager-btns">
+      {% if page > 1 %}<a class="btn sm" href="/events?client={{ client_enc }}{% if quiet %}&amp;quiet=1{% endif %}&amp;page={{ page - 1 }}">‹ Newer</a>{% else %}<span class="btn sm" aria-disabled="true">‹ Newer</span>{% endif %}
+      {% if page < pages %}<a class="btn sm" href="/events?client={{ client_enc }}{% if quiet %}&amp;quiet=1{% endif %}&amp;page={{ page + 1 }}">Older ›</a>{% else %}<span class="btn sm" aria-disabled="true">Older ›</span>{% endif %}
+    </span>
   </nav>
   {% endif %}
 </div>

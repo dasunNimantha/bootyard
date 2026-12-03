@@ -212,7 +212,19 @@
     });
   }
 
+  // ---- filter forms that apply as soon as a control changes
+  function initAutosubmit(root) {
+    $$("form[data-autosubmit]", root).forEach(function (f) {
+      if (f.dataset.ready) return;
+      f.dataset.ready = "1";
+      $$("select, input[type=checkbox]", f).forEach(function (c) {
+        c.addEventListener("change", function () { f.submit(); });
+      });
+    });
+  }
+
   function init(root) {
+    initAutosubmit(root);
     initFileTo(root);
     initTabs(root);
     initDeps(root);
