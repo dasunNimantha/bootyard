@@ -1,0 +1,29 @@
+# Upstream binaries bootyard ships unmodified. `ci/fetch-assets.sh` downloads
+# them, checks the sha256 and unpacks them into assets/dist/ (not committed).
+# Source code: see NOTICE.
+
+[[asset]]
+name = "ipxeboot"
+url = "https://github.com/ipxe/ipxe/releases/download/v2.0.0/ipxeboot.tar.gz"
+sha256 = "01a526d4cc791fc30362259c609d6c506cc64a7bdff51b9a5eb788354e17eee1"
+license = "GPL-2.0-or-later OR UBDL"
+# Used: x86_64/undionly.kpxe (BIOS), x86_64-sb and arm64-sb (Microsoft-signed
+# shim + snponly.efi/ipxe.efi for UEFI with or without Secure Boot).
+
+[[asset]]
+name = "wimboot"
+url = "https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot"
+sha256 = "5f067ccdc4d084d5bf77b6c853bd0f8402dfc2b4cd1b103d358993ae97fae8e3"
+license = "GPL-2.0-or-later"
+
+[[asset]]
+name = "wimboot.arm64"
+url = "https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot.arm64"
+sha256 = "b1440c6386981fb447b2f341294ec7a59546d496dff0f075b0f698c853f1c949"
+license = "GPL-2.0-or-later"
+
+[[asset]]
+name = "wimboot.i386"
+url = "https://github.com/ipxe/wimboot/releases/download/v2.9.0/wimboot.i386"
+sha256 = "b770ad4fa6111d688c062478de3849806b9c3e94a6b770453ef56c94fec254d9"
+license = "GPL-2.0-or-later"

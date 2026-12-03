@@ -1,0 +1,10 @@
+[package]
+name = "bootyard"
+description = "Network boot server: PXE-boot any ISO (Linux and Windows) on BIOS, UEFI and ARM64, with Secure Boot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]

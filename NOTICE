@@ -1,0 +1,27 @@
+bootyard
+Copyright (C) 2026 Dasun Nimantha
+
+bootyard is free software: you can redistribute it and/or modify it under the
+terms of the GNU General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. See LICENSE.
+
+Third-party components
+======================
+
+bootyard releases bundle the following upstream binaries unmodified. They
+are separate programs that bootyard sends to the machines it boots; their
+exact versions and sha256 digests are pinned in assets/manifest.toml.
+
+- iPXE v2.0.0 (https://ipxe.org), GPL-2.0-or-later OR UBDL.
+  Source: https://github.com/ipxe/ipxe/tree/v2.0.0
+  Includes the iPXE shim (https://github.com/ipxe/shim), signed by
+  Microsoft for UEFI Secure Boot.
+- wimboot v2.9.0 (https://ipxe.org/wimboot), GPL-2.0-or-later.
+  Source: https://github.com/ipxe/wimboot/tree/v2.9.0
+
+The Linux initrd hook scripts in hooks/ are derived from Ventoy
+(https://github.com/ventoy/Ventoy), Copyright (C) longpanda
+<admin@ventoy.net>, GPL-3.0-or-later.
+
+bootyard is not affiliated with Ventoy or iVentoy.

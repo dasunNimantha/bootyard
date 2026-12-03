@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["crates/bootyard", "crates/yard-hook", "crates/yard-agent"]
+
+[workspace.package]
+version = "0.1.0-dev"
+edition = "2024"
+license = "GPL-3.0-or-later"
+repository = "https://github.com/dasunNimantha/bootyard"
+rust-version = "1.90"
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
