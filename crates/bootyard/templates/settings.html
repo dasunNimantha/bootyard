@@ -5,7 +5,7 @@
 <nav class="tabs card mb" aria-label="Settings sections">{% for (k, label) in tabs %}<a class="tab" href="/settings/{{ k }}"{% if *k == tab %} aria-selected="true" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
 
 {% if tab == "network" %}
-<form method="post" action="/settings/network" class="grid start">
+<form method="post" action="/settings/network" class="grid start" data-savebar>
   <input type="hidden" name="csrf" value="{{ l.csrf }}">
   <fieldset class="card card-pad form-grid"{% if !editable %} disabled{% endif %}>
     <h2>Server</h2>
@@ -43,13 +43,13 @@
       <div class="field"><label for="n-tb">TFTP max block size</label><input id="n-tb" name="tftp_blksize" value="{{ tftp_blksize }}" inputmode="numeric"><span class="hint">1468 fits a normal 1500-byte network.</span></div>
     </div>
     <p class="hint">Changing the server address, DHCP or ports restarts the boot services: machines in the middle of booting may have to start over.</p>
-    <div><button class="btn primary" type="submit"{% if !editable %} disabled{% endif %}>Save</button></div>
   </fieldset>
+  <div class="savebar"><span class="savebar-state"><span class="clean">All changes saved</span><span class="unsaved">Unsaved changes</span></span><button class="btn ghost" type="reset">Discard</button><button class="btn primary" type="submit" data-save{% if !editable %} disabled{% endif %}>Save changes</button></div>
 </form>
 {% endif %}
 
 {% if tab == "boot" %}
-<form method="post" action="/settings/boot" class="card card-pad form-grid narrow">
+<form method="post" action="/settings/boot" class="card card-pad form-grid narrow" data-savebar>
   <input type="hidden" name="csrf" value="{{ l.csrf }}">
   <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
     <h2>Boot menu</h2>
@@ -57,14 +57,15 @@
       <select id="b-def" name="default">{% for c in defaults %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
       <span class="hint">Starts when nobody picks an entry. A machine's own default (set on its page) wins over this.</span></div>
     <div class="field"><label for="b-to">Timeout (seconds)</label><input id="b-to" name="timeout_secs" value="{{ timeout_secs }}" inputmode="numeric"><span class="hint">0 waits until someone picks an entry.</span></div>
-    <div><button class="btn primary" type="submit">Save</button></div>
   </fieldset>
+  <div class="savebar"><span class="savebar-state"><span class="clean">All changes saved</span><span class="unsaved">Unsaved changes</span></span><button class="btn ghost" type="reset">Discard</button><button class="btn primary" type="submit" data-save{% if !editable %} disabled{% endif %}>Save changes</button></div>
+
 </form>
 {% endif %}
 
 {% if tab == "windows" %}
 <div class="grid two-col">
-  <form method="post" action="/settings/windows" class="card card-pad form-grid">
+  <form method="post" action="/settings/windows" class="card card-pad form-grid" data-savebar>
     <input type="hidden" name="csrf" value="{{ l.csrf }}">
     <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
       <h2>Windows Setup</h2>
@@ -75,8 +76,9 @@
       <div class="field"><label for="w-ans">Answer file (unattended install)</label>
         <select id="w-ans" name="answer">{% for c in answers %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
         <span class="hint">Given to Setup as autounattend.xml. Every machine that boots Windows can download it: don't put passwords you care about in it.</span></div>
-      <div><button class="btn primary" type="submit">Save</button></div>
     </fieldset>
+  <div class="savebar"><span class="savebar-state"><span class="clean">All changes saved</span><span class="unsaved">Unsaved changes</span></span><button class="btn ghost" type="reset">Discard</button><button class="btn primary" type="submit" data-save{% if !editable %} disabled{% endif %}>Save changes</button></div>
+
   </form>
   <div class="grid start">
     <form method="post" action="/settings/windows/answer" class="card card-pad form-grid">
@@ -92,7 +94,7 @@
     {% if !answer_files.is_empty() %}<div class="card">
       <div class="card-head"><h2>Answer files</h2></div>
       <ul class="list">{% for f in answer_files %}<li class="list-item"><span class="mono small">{{ f }}</span>
-        <form method="post" action="/settings/windows/answer/delete" hx-post="/settings/windows/answer/delete" hx-confirm="Delete {{ f }}?"><input type="hidden" name="csrf" value="{{ l.csrf }}"><input type="hidden" name="name" value="{{ f }}"><button class="btn ghost danger" type="submit"{% if !editable %} disabled{% endif %}>Delete</button></form></li>{% endfor %}</ul>
+        <form method="post" action="/settings/windows/answer/delete" hx-post="/settings/windows/answer/delete" hx-confirm="Delete the answer file {{ f }}?" data-confirm-ok="Delete" data-danger><input type="hidden" name="csrf" value="{{ l.csrf }}"><input type="hidden" name="name" value="{{ f }}"><button class="btn ghost danger" type="submit"{% if !editable %} disabled{% endif %}>Delete</button></form></li>{% endfor %}</ul>
     </div>{% endif %}
   </div>
 </div>
@@ -100,7 +102,7 @@
 
 {% if tab == "access" %}
 <div class="grid two-col">
-  <form method="post" action="/settings/access" class="card card-pad form-grid">
+  <form method="post" action="/settings/access" class="card card-pad form-grid" data-savebar>
     <input type="hidden" name="csrf" value="{{ l.csrf }}">
     <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
       <h2>Admin UI</h2>
@@ -111,8 +113,9 @@
       <div class="field"><label for="ac-p2">Repeat password</label><input id="ac-p2" type="password" name="password2" minlength="12" autocomplete="new-password"></div></div>{% endif %}
       <div class="field"><label for="ac-h">Session length (hours)</label><input id="ac-h" name="session_hours" value="{{ session_hours }}" inputmode="numeric"></div>
       <div class="field"><label for="ac-allow">Allowed addresses</label><textarea id="ac-allow" name="allow" rows="4" class="mono small" placeholder="Everyone. One address or network per line, e.g. 192.168.1.0/24">{{ allow }}</textarea><span class="hint">Only these can open the admin UI. Your address is {{ my_ip }}.</span></div>
-      <div><button class="btn primary" type="submit">Save</button></div>
     </fieldset>
+  <div class="savebar"><span class="savebar-state"><span class="clean">All changes saved</span><span class="unsaved">Unsaved changes</span></span><button class="btn ghost" type="reset">Discard</button><button class="btn primary" type="submit" data-save{% if !editable %} disabled{% endif %}>Save changes</button></div>
+
   </form>
   <div class="grid start">
     {% if l.auth %}<form method="post" action="/settings/password" class="card card-pad form-grid">

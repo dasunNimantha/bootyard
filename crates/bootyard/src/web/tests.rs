@@ -698,7 +698,7 @@ async fn pause_stops_boot_answers() {
     let menu = crate::http::tests::menu_for(&app.st.boot, MAC).await;
     assert!(menu.contains("paused") && menu.contains("exit"), "{menu}");
     let (_, html, _) = app.page("/").await;
-    assert!(html.contains("Resume booting"));
+    assert!(html.contains("Paused: click to turn on"));
     app.post("/pause", &format!("csrf={c}&paused=0")).await;
     assert!(!app.st.boot.paused());
     let menu = crate::http::tests::menu_for(&app.st.boot, MAC).await;

@@ -63,7 +63,7 @@
       <div class="card-head"><h2>Forget this machine</h2></div>
       <div class="card-pad form-grid">
         <p class="hint">Removes its name, note and default image. Its boot events stay; it's listed again when it next boots.</p>
-        <form method="post" action="/machines/{{ mac }}/forget" hx-post="/machines/{{ mac }}/forget" hx-confirm="Forget {{ mac }}?"><input type="hidden" name="csrf" value="{{ l.csrf }}"><button class="btn danger" type="submit">Forget machine</button></form>
+        <form method="post" action="/machines/{{ mac }}/forget" hx-post="/machines/{{ mac }}/forget" hx-confirm="Forget {{ mac }}? Its name, note and default image are removed." data-confirm-ok="Forget" data-danger><input type="hidden" name="csrf" value="{{ l.csrf }}"><button class="btn danger" type="submit">Forget machine</button></form>
       </div>
     </section>
   </div>

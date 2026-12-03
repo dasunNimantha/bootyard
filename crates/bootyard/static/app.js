@@ -212,6 +212,224 @@
     });
   }
 
+
+  // ---- themed dropdowns: the native <select> stays in the form (hidden) and
+  // a button + listbox drawn with the page's own styles replaces it.
+  var openSelect = null;
+  function closeSelect(focusBtn) {
+    if (!openSelect) return;
+    var o = openSelect; openSelect = null;
+    o.list.hidden = true;
+    o.wrap.classList.remove("open", "up");
+    o.btn.setAttribute("aria-expanded", "false");
+    if (focusBtn) o.btn.focus();
+  }
+  function enhanceSelect(sel) {
+    if (sel.dataset.enhanced || sel.multiple || sel.hasAttribute("data-native")) return;
+    sel.dataset.enhanced = "1";
+    var wrap = document.createElement("div");
+    wrap.className = "cselect";
+    var btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "cselect-btn";
+    btn.setAttribute("aria-haspopup", "listbox");
+    btn.setAttribute("aria-expanded", "false");
+    var label = sel.getAttribute("aria-label");
+    if (sel.id) {
+      var l = document.querySelector("label[for='" + sel.id + "']");
+      if (l) { l.addEventListener("click", function (e) { e.preventDefault(); btn.focus(); }); label = label || l.textContent.trim(); }
+    }
+    if (label) btn.setAttribute("aria-label", label);
+    var val = document.createElement("span");
+    val.className = "cselect-val";
+    btn.appendChild(val);
+    var list = document.createElement("ul");
+    list.className = "cselect-list";
+    list.setAttribute("role", "listbox");
+    list.hidden = true;
+    sel.parentNode.insertBefore(wrap, sel);
+    wrap.appendChild(sel);
+    wrap.appendChild(btn);
+    wrap.appendChild(list);
+    sel.tabIndex = -1;
+    sel.setAttribute("aria-hidden", "true");
+    var active = -1;
+    function items() { return $$("li[role=option]", list); }
+    function build() {
+      list.innerHTML = "";
+      Array.prototype.forEach.call(sel.options, function (o, i) {
+        var li = document.createElement("li");
+        li.setAttribute("role", "option");
+        li.id = (sel.id || sel.name || "sel") + "-opt-" + i;
+        li.textContent = o.textContent;
+        li.dataset.index = i;
+        if (o.disabled) li.setAttribute("aria-disabled", "true");
+        list.appendChild(li);
+      });
+    }
+    function sync() {
+      var o = sel.options[sel.selectedIndex];
+      val.textContent = o ? o.textContent : "";
+      btn.disabled = sel.disabled;
+      items().forEach(function (li, i) { li.setAttribute("aria-selected", i === sel.selectedIndex ? "true" : "false"); });
+    }
+    function setActive(i) {
+      var its = items();
+      if (!its.length) return;
+      active = Math.max(0, Math.min(its.length - 1, i));
+      its.forEach(function (li, j) { li.classList.toggle("active", j === active); });
+      btn.setAttribute("aria-activedescendant", its[active].id);
+      its[active].scrollIntoView({ block: "nearest" });
+    }
+    function open() {
+      if (sel.disabled) return;
+      closeSelect(false);
+      build(); sync();
+      list.hidden = false;
+      wrap.classList.add("open");
+      btn.setAttribute("aria-expanded", "true");
+      // Open upwards when there's no room below.
+      var r = btn.getBoundingClientRect();
+      wrap.classList.toggle("up", window.innerHeight - r.bottom < Math.min(list.scrollHeight, 280) + 16 && r.top > window.innerHeight - r.bottom);
+      openSelect = { wrap: wrap, btn: btn, list: list };
+      setActive(sel.selectedIndex);
+    }
+    function choose(i) {
+      var o = sel.options[i];
+      if (!o || o.disabled) return;
+      var changed = sel.selectedIndex !== i;
+      sel.selectedIndex = i;
+      sync();
+      closeSelect(true);
+      if (changed) sel.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+    var typed = "", typedAt = 0;
+    btn.addEventListener("click", function () { if (wrap.classList.contains("open")) closeSelect(true); else open(); });
+    btn.addEventListener("keydown", function (e) {
+      var isOpen = wrap.classList.contains("open");
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+        e.preventDefault();
+        if (!isOpen) { open(); return; }
+        setActive(active + (e.key === "ArrowDown" ? 1 : -1));
+      } else if (e.key === "Home" && isOpen) { e.preventDefault(); setActive(0); }
+      else if (e.key === "End" && isOpen) { e.preventDefault(); setActive(items().length - 1); }
+      else if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        if (isOpen) choose(active); else open();
+      } else if (e.key === "Escape" && isOpen) { e.preventDefault(); closeSelect(true); }
+      else if (e.key === "Tab" && isOpen) { closeSelect(false); }
+      else if (e.key.length === 1) {
+        // Type to jump to an entry.
+        var now = Date.now();
+        typed = (now - typedAt > 700 ? "" : typed) + e.key.toLowerCase();
+        typedAt = now;
+        var opts = sel.options;
+        for (var i = 0; i < opts.length; i++) {
+          if (opts[i].textContent.trim().toLowerCase().indexOf(typed) === 0) {
+            if (isOpen) setActive(i); else { sel.selectedIndex = i; sync(); sel.dispatchEvent(new Event("change", { bubbles: true })); }
+            break;
+          }
+        }
+      }
+    });
+    list.addEventListener("mousedown", function (e) { e.preventDefault(); });
+    list.addEventListener("click", function (e) {
+      var li = e.target.closest("li[role=option]");
+      if (li) choose(+li.dataset.index);
+    });
+    list.addEventListener("mousemove", function (e) {
+      var li = e.target.closest("li[role=option]");
+      if (li && +li.dataset.index !== active) setActive(+li.dataset.index);
+    });
+    sel.addEventListener("change", sync);
+    sel._sync = sync;
+    build(); sync();
+  }
+  document.addEventListener("click", function (e) {
+    if (openSelect && !openSelect.wrap.contains(e.target)) closeSelect(false);
+  });
+  window.addEventListener("resize", function () { closeSelect(false); });
+  function initSelects(root) { $$("select", root).forEach(enhanceSelect); }
+
+  // ---- themed confirmation dialog (instead of the browser's confirm()).
+  function askConfirm(text, okLabel, danger) {
+    return new Promise(function (resolve) {
+      var d = document.getElementById("confirm");
+      if (!d) { resolve(window.confirm(text)); return; }
+      $("[data-confirm-text]", d).textContent = text;
+      var ok = $("[data-confirm-ok]", d);
+      ok.textContent = okLabel || "OK";
+      ok.className = "btn " + (danger ? "danger-solid" : "primary");
+      function done(v) {
+        d.removeEventListener("close", onClose);
+        ok.removeEventListener("click", onOk);
+        if (d.open) d.close();
+        resolve(v);
+      }
+      function onOk() { done(true); }
+      function onClose() { done(false); }
+      ok.addEventListener("click", onOk);
+      d.addEventListener("close", onClose);
+      d.showModal();
+      ok.focus();
+    });
+  }
+  document.addEventListener("htmx:confirm", function (e) {
+    var q = e.detail.question;
+    if (!q) return;
+    e.preventDefault();
+    var el = e.detail.elt;
+    askConfirm(q, el.getAttribute("data-confirm-ok"), el.hasAttribute("data-danger")).then(function (yes) {
+      if (yes) e.detail.issueRequest(true);
+    });
+  });
+  document.addEventListener("submit", function (e) {
+    var f = e.target;
+    var q = f.getAttribute && f.getAttribute("data-confirm");
+    if (!q || f.dataset.confirmed) return;
+    e.preventDefault();
+    askConfirm(q, f.getAttribute("data-confirm-ok"), f.hasAttribute("data-danger")).then(function (yes) {
+      if (yes) { f.dataset.confirmed = "1"; f.submit(); }
+    });
+  }, true);
+
+  // ---- settings forms: a save bar that says whether anything changed.
+  function formState(f) {
+    return $$("input, select, textarea", f).filter(function (i) { return i.name && i.name !== "csrf"; }).map(function (i) {
+      if (i.type === "checkbox" || i.type === "radio") return i.name + "=" + i.value + ":" + i.checked;
+      return i.name + "=" + i.value;
+    }).join("&");
+  }
+  function initSavebars(root) {
+    $$("form[data-savebar]", root).forEach(function (f) {
+      if (f.dataset.ready) return;
+      f.dataset.ready = "1";
+      var start = formState(f);
+      var bar = $(".savebar", f);
+      var save = $("[data-save]", f);
+      var submitting = false;
+      function check() {
+        var dirty = formState(f) !== start;
+        f.classList.toggle("dirty", dirty);
+        if (save) save.disabled = !dirty;
+      }
+      f.addEventListener("input", check);
+      f.addEventListener("change", check);
+      f.addEventListener("reset", function () {
+        setTimeout(function () {
+          $$("select", f).forEach(function (s) { if (s._sync) s._sync(); });
+          $$("input, select", f).forEach(function (i) { i.dispatchEvent(new Event("change")); });
+          check();
+        }, 0);
+      });
+      f.addEventListener("submit", function () { submitting = true; });
+      window.addEventListener("beforeunload", function (e) {
+        if (!submitting && f.classList.contains("dirty")) { e.preventDefault(); e.returnValue = ""; }
+      });
+      check();
+    });
+  }
+
   // ---- filter forms that apply as soon as a control changes
   function initAutosubmit(root) {
     $$("form[data-autosubmit]", root).forEach(function (f) {
@@ -224,6 +442,8 @@
   }
 
   function init(root) {
+    initSelects(root);
+    initSavebars(root);
     initAutosubmit(root);
     initFileTo(root);
     initTabs(root);
