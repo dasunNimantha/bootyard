@@ -45,6 +45,10 @@ pub struct Ui {
     /// reverse proxy that does TLS.
     #[serde(default)]
     pub insecure_http: bool,
+    /// Require an admin login. Off by default: anyone who can reach the UI
+    /// can use it (forms are still protected against cross-site requests).
+    #[serde(default)]
+    pub auth: bool,
 }
 
 impl Default for Ui {
@@ -52,6 +56,7 @@ impl Default for Ui {
         Ui {
             listen: default_ui_listen(),
             insecure_http: false,
+            auth: false,
         }
     }
 }

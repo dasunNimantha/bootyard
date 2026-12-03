@@ -391,6 +391,12 @@ pub(crate) mod tests {
 
     /// A library with one ready image, `test.iso`, and a store.
     pub(crate) fn shared_with_image() -> (Arc<Shared>, tempfile::TempDir) {
+        shared_with_image_cfg("")
+    }
+
+    /// Like `shared_with_image`, with extra config appended (e.g. a `[ui]`
+    /// section).
+    pub(crate) fn shared_with_image_cfg(extra: &str) -> (Arc<Shared>, tempfile::TempDir) {
         let d = tempfile::tempdir().unwrap();
         let iso_dir = d.path().join("iso");
         std::fs::create_dir_all(&iso_dir).unwrap();
@@ -403,7 +409,7 @@ pub(crate) mod tests {
             .set_modified(old)
             .unwrap();
         let cfg = crate::config::Config::parse(&format!(
-            "interface = \"lo\"\niso_dir = {:?}\nstate_dir = {:?}",
+            "interface = \"lo\"\niso_dir = {:?}\nstate_dir = {:?}\n{extra}",
             iso_dir,
             d.path().join("state")
         ))

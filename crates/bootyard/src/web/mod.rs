@@ -196,6 +196,9 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
         .filter_map(|v| v.to_str().ok())
         .collect::<Vec<_>>()
         .join("; ");
+    if !st.boot.cfg.ui.auth {
+        return open_access(&st, req, ip, &path, &cookies, next).await;
+    }
     match st.store.admin_count() {
         Ok(0) if path != "/setup" => return Redirect::to("/setup").into_response(),
         Ok(_) => {}
@@ -256,6 +259,60 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
     }
     req.extensions_mut().insert(Authed { id_hash, session });
     next.run(req).await
+}
+
+/// `[ui] auth = false`: no login. Every browser still gets a CSRF token
+/// (double-submit cookie) that POSTs must carry, so other websites can't
+/// make changes through it; changes are audited as "admin".
+async fn open_access(
+    st: &Shared,
+    req: Request,
+    ip: IpAddr,
+    path: &str,
+    cookies: &str,
+    next: Next,
+) -> Response {
+    if matches!(path, "/login" | "/setup" | "/logout" | "/settings/password") {
+        return Redirect::to("/").into_response();
+    }
+    let (mut req, form) = if req.method() == Method::POST {
+        match buffer_form(req).await {
+            Ok((req, body)) => (req, Some(body)),
+            Err(r) => return r.into_response(),
+        }
+    } else {
+        (req, None)
+    };
+    let existing = auth::cookie(cookies, PRELOGIN_COOKIE).map(str::to_owned);
+    if let Some(form) = &form {
+        let ok = match (&existing, form_field(form, "csrf")) {
+            (Some(c), Some(f)) => auth::ct_eq(c, &f),
+            _ => false,
+        };
+        if !ok {
+            return (
+                StatusCode::FORBIDDEN,
+                "Form expired. Reload the page and try again.",
+            )
+                .into_response();
+        }
+    }
+    let token = existing.unwrap_or_else(auth::random_token);
+    req.extensions_mut().insert(ClientIp(ip));
+    req.extensions_mut().insert(Authed {
+        id_hash: auth::session_hash(&token),
+        session: crate::store::Session {
+            admin_id: 0,
+            username: "admin".into(),
+            csrf: token.clone(),
+        },
+    });
+    let mut resp = next.run(req).await;
+    let c = auth::set_cookie(PRELOGIN_COOKIE, &token, 12 * 3600, st.secure_cookies);
+    if let Ok(v) = HeaderValue::from_str(&c) {
+        resp.headers_mut().append(header::SET_COOKIE, v);
+    }
+    resp
 }
 
 fn login_redirect(req: &Request) -> Response {
@@ -395,7 +452,11 @@ pub async fn serve(boot: Arc<crate::state::Shared>, store: Arc<Store>) -> Result
         Some(tls_config(&cert.cert, &cert.key).map_err(|e| format!("admin UI TLS: {e}"))?)
     };
     let state = AppState::new(boot.clone(), store.clone());
-    if store.admin_count().map_err(|e| e.to_string())? == 0 {
+    if !cfg.ui.auth {
+        tracing::warn!(
+            "admin UI without login ([ui] auth = false): anyone who can reach {addr} can change boot settings"
+        );
+    } else if store.admin_count().map_err(|e| e.to_string())? == 0 {
         ensure_setup_token(&state).map_err(|e| format!("setup token: {e}"))?;
         // The token itself stays out of the log (anyone reading the journal
         // could claim the admin account); only root and bootyard can read

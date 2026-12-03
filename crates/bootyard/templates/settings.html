@@ -8,14 +8,17 @@
     <dl class="kv small">{% for (k, v) in config %}<dt>{{ k }}</dt><dd class="mono">{{ v }}</dd>{% endfor %}</dl>
     <p class="hint">Change these in <code>/etc/bootyard/config.toml</code> and restart bootyard.</p>
   </div>
-  <form method="post" action="/settings/password" class="card card-pad form-grid">
+  {% if l.auth %}<form method="post" action="/settings/password" class="card card-pad form-grid">
     <input type="hidden" name="csrf" value="{{ l.csrf }}">
     <h2>Password</h2>
     <div class="field"><label for="pw-c">Current password</label><input id="pw-c" type="password" name="current" required autocomplete="current-password"></div>
     <div class="field"><label for="pw-n">New password</label><input id="pw-n" type="password" name="password" required minlength="12" autocomplete="new-password"></div>
     <div class="field"><label for="pw-n2">Repeat new password</label><input id="pw-n2" type="password" name="password2" required minlength="12" autocomplete="new-password"><span class="hint">You'll be signed out everywhere.</span></div>
     <div><button class="btn primary" type="submit">Change password</button></div>
-  </form>
+  </form>{% else %}<div class="card card-pad form-grid">
+    <h2>Sign-in</h2>
+    <p class="hint">Off: anyone who can reach this page can use it. To require an admin login, set <code>auth = true</code> under <code>[ui]</code> in <code>/etc/bootyard/config.toml</code> and restart bootyard.</p>
+  </div>{% endif %}
 </div>
 <div class="card mt">
   <div class="card-head"><h2>Audit log</h2></div>

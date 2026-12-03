@@ -14,6 +14,8 @@ pub struct Layout {
     pub active: &'static str,
     pub flash: Option<Flash>,
     pub version: &'static str,
+    /// Admin login enabled (shows sign-out and password).
+    pub auth: bool,
 }
 
 impl Layout {
@@ -37,6 +39,7 @@ impl Layout {
                 .to_string(),
             csrf: sess.session.csrf.clone(),
             active,
+            auth: st.boot.cfg.ui.auth,
             flash: st.take_flash(sess),
             version: env!("CARGO_PKG_VERSION"),
         }

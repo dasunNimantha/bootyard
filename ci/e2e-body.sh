@@ -16,7 +16,7 @@ iface=$(ip -4 route show default | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1
 sh /src/install.sh --binary /opt/bootyard-bin/bootyard --interface "$iface" --dhcp off --iso-dir /srv/iso > /var/tmp/install.log 2>&1 \
 	|| { sed 's/^/  | /' /var/tmp/install.log; fail "install.sh failed"; }
 sed 's/^/  | /' /var/tmp/install.log
-grep -q "setup token" /var/tmp/install.log || fail "no setup token printed"
+grep -q "admin UI: https://" /var/tmp/install.log || fail "no admin UI address printed"
 
 echo "== unprivileged, one capability"
 pid=""
@@ -47,22 +47,19 @@ curl -fsS -o /tmp/shim.efi "tftp://$addr/x64/shim.efi" || fail "tftp"
 [ "$(curl -fsS -r 0-2047 "$B/iso/Linux/e2e.iso" | wc -c)" = 2048 ] || fail "range read"
 curl -fsS -o /dev/null "$B/iso/..%2F..%2Fetc%2Fpasswd" 2>/dev/null && fail "path traversal"
 
-echo "== admin UI"
+echo "== admin UI (default: no login, CSRF still enforced)"
 U=https://127.0.0.1:8443
 J=/tmp/jar
 c() { curl -sk -b $J -c $J "$@"; }
-csrf() { sed -n 's/.*name="csrf" value="\([^"]*\)".*/\1/p' | head -n1; }
-t=$(c $U/setup | csrf)
-code=$(c -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$t" --data-urlencode "token=$(cat /var/lib/bootyard/setup-token)" \
-	--data-urlencode username=admin --data-urlencode "password=e2e password 123" --data-urlencode "password2=e2e password 123" $U/setup)
-[ "$code" = 303 ] || fail "setup returned $code"
 c $U/images | grep -q 'e2e.iso' || fail "image not in the UI"
+[ ! -e /var/lib/bootyard/setup-token ] || fail "setup token created without auth"
+code=$(c -o /dev/null -w '%{http_code}' --data-urlencode csrf=wrong $U/machines/52:54:00:12:34:56/forget)
+[ "$code" = 403 ] || fail "POST without the CSRF token returned $code"
 
-echo "== restart keeps everything"
+echo "== restart"
 if [ -d /run/systemd/system ]; then systemctl restart bootyard; else rc-service bootyard restart >/dev/null 2>&1; fi
-sleep 2
-rm -f $J; t=$(c $U/login | csrf)
-[ "$(c -o /dev/null -w '%{http_code}' --data-urlencode "csrf=$t" --data-urlencode username=admin --data-urlencode "password=e2e password 123" $U/login)" = 303 ] || fail "login after restart"
+for _ in $(seq 1 50); do curl -sk -o /dev/null $U/ && break; sleep 0.2; done
+c $U/ | grep -q 'Dashboard' || fail "UI after restart"
 
 echo "== resources"
 p=$(pgrep -f 'bootyard serve' | head -n1)

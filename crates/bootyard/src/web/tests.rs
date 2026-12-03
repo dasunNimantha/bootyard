@@ -23,8 +23,18 @@ fn enc(s: &str) -> String {
 }
 
 impl App {
+    /// With admin login on (`[ui] auth = true`).
     fn new() -> Self {
-        let (boot, dir) = crate::http::tests::shared_with_image();
+        Self::with("[ui]\nauth = true\n")
+    }
+
+    /// The default: no login.
+    fn open() -> Self {
+        Self::with("")
+    }
+
+    fn with(extra: &str) -> Self {
+        let (boot, dir) = crate::http::tests::shared_with_image_cfg(extra);
         let store = boot.store.clone().unwrap();
         App {
             st: AppState::new(boot, store),
@@ -478,4 +488,36 @@ async fn change_password_ends_sessions() {
         )
         .await;
     assert_eq!(s, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn without_auth_pages_open_but_posts_need_the_csrf_token() {
+    let mut app = App::open();
+    // No setup, no login.
+    let (s, html, _) = app.page("/").await;
+    assert_eq!(s, StatusCode::OK, "{html}");
+    assert!(!html.contains("Log out"));
+    let (s, _, h) = app.page("/login").await;
+    assert_eq!(s, StatusCode::SEE_OTHER);
+    assert_eq!(h[header::LOCATION], "/");
+    assert!(!app.st.setup_token_path().exists());
+    // A change with the page's token works; without it, it's refused.
+    // The form token is the double-submit cookie's value.
+    let c = app
+        .cookies
+        .iter()
+        .find(|(k, _)| k == "bootyard_csrf")
+        .map(|(_, v)| v.clone())
+        .expect("csrf cookie");
+    let (s, _, _) = app
+        .post("/machines/aa:bb:cc:dd:ee:ff/forget", "csrf=wrong")
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, _, _) = app
+        .post("/machines/aa:bb:cc:dd:ee:ff/forget", &format!("csrf={c}"))
+        .await;
+    assert_ne!(s, StatusCode::FORBIDDEN);
+    // The settings page explains how to turn sign-in on.
+    let (_, html, _) = app.page("/settings").await;
+    assert!(html.contains("auth = true"));
 }

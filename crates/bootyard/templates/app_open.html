@@ -14,10 +14,10 @@
     <div class="side-foot">
       <span class="avatar">{{ l.initial }}</span>
       <span class="who"><b>{{ l.user }}</b><span class="small">Administrator</span></span>
-      <form method="post" action="/logout">
+      {% if l.auth %}<form method="post" action="/logout">
         <input type="hidden" name="csrf" value="{{ l.csrf }}">
         <button type="submit" class="icon-btn" title="Log out" aria-label="Log out"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#logout"></use></svg></button>
-      </form>
+      </form>{% endif %}
     </div>
     <div class="version">v{{ l.version }}</div>
   </aside>
