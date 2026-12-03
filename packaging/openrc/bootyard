@@ -1,0 +1,25 @@
+#!/sbin/openrc-run
+# bootyard network boot server.
+
+name="bootyard"
+description="bootyard network boot server"
+command="/usr/local/bin/bootyard"
+command_args="serve"
+command_user="bootyard:bootyard"
+supervisor="supervise-daemon"
+respawn_delay=2
+# Only privilege: binding ports below 1024 (OpenRC 0.45+).
+capabilities="^cap_net_bind_service"
+umask=0077
+output_log="/var/log/bootyard/bootyard.log"
+error_log="/var/log/bootyard/bootyard.log"
+rc_ulimit="-c 0"
+
+depend() {
+	need net
+}
+
+start_pre() {
+	checkpath --directory --owner root:root --mode 0755 /var/log/bootyard
+	checkpath --file --owner bootyard:bootyard --mode 0640 /var/log/bootyard/bootyard.log
+}

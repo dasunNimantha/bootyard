@@ -35,8 +35,27 @@ jobs:
       - name: Build in Alpine
         run: |
           docker run --rm -v "$PWD":/src -w /src rust:1-alpine \
-            sh -c 'apk add -q musl-dev && cargo build --release --locked -p bootyard -p yard-hook && cp target/release/bootyard target/release/yard-hook /src/'
-          ls -l bootyard yard-hook
+            sh -c 'apk add -q musl-dev && cargo build --release --locked -p bootyard && cp target/release/bootyard /src/bootyard-static'
+          ls -l bootyard-static
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bootyard-static
+          path: bootyard-static
+
+  e2e:
+    name: install.sh end to end (${{ matrix.distro }})
+    needs: musl
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [alpine, debian, bookworm, ubuntu]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bootyard-static
+      - run: chmod +x bootyard-static && ci/e2e.sh ${{ matrix.distro }} ./bootyard-static
 
   audit:
     name: cargo deny

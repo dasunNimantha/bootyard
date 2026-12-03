@@ -1,0 +1,43 @@
+[Unit]
+Description=bootyard network boot server
+Documentation=https://github.com/dasunNimantha/bootyard
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=bootyard
+Group=bootyard
+ExecStart=/usr/local/bin/bootyard serve
+Restart=on-failure
+RestartSec=2
+UMask=0077
+# Only privilege: binding ports below 1024 (DHCP 67, TFTP 69, HTTP 80,
+# SMB 445).
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/bootyard
+# ISO folders may live under /home: readable, never writable.
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+# AF_NETLINK: reading interface addresses.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
