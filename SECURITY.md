@@ -49,8 +49,7 @@ for a **trusted LAN or a dedicated provisioning VLAN**. On such a network:
   processes. The ISO folder is only ever opened read-only.
 - Boot services listen on the configured interface's address only.
 - Connection limits and timeouts on NBD and TFTP, header timeouts on HTTP;
-  ISO parsing is
-  bounded and a malformed image can't take the server down.
+  ISO parsing is bounded and a malformed image can't take the server down.
 - Releases: every asset, including `install.sh` and the service files, is
   listed in `SHA256SUMS` and has signed build provenance
   (`gh attestation verify <file> -R dasunNimantha/bootyard`). The installer
