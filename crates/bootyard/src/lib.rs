@@ -18,6 +18,7 @@ pub mod nbd;
 pub mod net;
 pub mod smb;
 pub mod state;
+pub mod store;
 pub mod tftp;
 pub mod viso;
 pub mod windows;

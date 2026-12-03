@@ -128,9 +128,21 @@ async fn boot_script(
     if next.is_some() {
         let _ = std::fs::remove_file(&next_file);
     }
-    let (default, timeout) = match &next {
-        Some(n) => (n.as_str(), 1),
-        None => (s.cfg.menu.default.as_str(), s.cfg.menu.timeout_secs),
+    // Otherwise the machine's own default (set in the admin UI), else the
+    // global one.
+    let machine_default = match &next {
+        Some(_) => None,
+        None => {
+            let s2 = s.clone();
+            tokio::task::spawn_blocking(move || s2.machine_default(&mac))
+                .await
+                .unwrap_or_default()
+        }
+    };
+    let (default, timeout) = match (&next, &machine_default) {
+        (Some(n), _) => (n.as_str(), 1),
+        (None, Some(d)) => (d.as_str(), s.cfg.menu.timeout_secs),
+        (None, None) => (s.cfg.menu.default.as_str(), s.cfg.menu.timeout_secs),
     };
     text(menu::render(&MenuInput {
         base: &base,
@@ -375,6 +387,90 @@ mod tests {
         let m = if head { Method::HEAD } else { Method::GET };
         let image = Arc::new(crate::viso::VirtualImage::new(size));
         serve_virtual(path.to_path_buf(), image, &m, &h).await
+    }
+
+    /// A library with one ready image, `test.iso`, and a store.
+    pub(crate) fn shared_with_image() -> (Arc<Shared>, tempfile::TempDir) {
+        let d = tempfile::tempdir().unwrap();
+        let iso_dir = d.path().join("iso");
+        std::fs::create_dir_all(&iso_dir).unwrap();
+        let iso = crate::iso::tests::make_iso(&iso_dir);
+        let old = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&iso)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        let cfg = crate::config::Config::parse(&format!(
+            "interface = \"lo\"\niso_dir = {:?}\nstate_dir = {:?}",
+            iso_dir,
+            d.path().join("state")
+        ))
+        .unwrap();
+        std::fs::create_dir_all(&cfg.state_dir).unwrap();
+        let store = Arc::new(crate::store::Store::open_in_memory().unwrap());
+        let s = Shared::new(
+            cfg,
+            crate::net::Iface {
+                index: 1,
+                addr: std::net::Ipv4Addr::new(10, 99, 0, 1),
+                netmask: std::net::Ipv4Addr::new(255, 255, 255, 0),
+            },
+        )
+        .with_store(store);
+        (Arc::new(s), d)
+    }
+
+    pub(crate) async fn menu_for(s: &Arc<Shared>, mac: &str) -> String {
+        use tower::ServiceExt;
+        let mut req = axum::http::Request::get(format!(
+            "/boot.ipxe?mac={mac}&version={}",
+            crate::assets::IPXE_VERSION
+        ))
+        .body(Body::empty())
+        .unwrap();
+        req.extensions_mut().insert(ConnectInfo(
+            "10.99.0.50:4000".parse::<SocketAddr>().unwrap(),
+        ));
+        let r = router(s.clone()).oneshot(req).await.unwrap();
+        assert_eq!(r.status(), StatusCode::OK);
+        String::from_utf8(to_bytes(r.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn machine_default_and_one_shot() {
+        let (s, _d) = shared_with_image();
+        let mac = "bc-24-11-1f-be-79";
+        let menu = menu_for(&s, mac).await;
+        assert!(menu.contains("choose --default local "), "{menu}");
+        // The machine is known now; give it its own default.
+        let store = s.store.clone().unwrap();
+        store
+            .set_machine_default("bc:24:11:1f:be:79", Some("test.iso"))
+            .unwrap();
+        let menu = menu_for(&s, mac).await;
+        assert!(
+            menu.contains("choose --default iso0 --timeout 10000 "),
+            "{menu}"
+        );
+        // Another machine still gets the global default.
+        let menu = menu_for(&s, "bc-24-11-1f-be-7a").await;
+        assert!(menu.contains("choose --default local "), "{menu}");
+        // A one-shot choice wins, once.
+        store
+            .set_machine_default("bc:24:11:1f:be:79", None)
+            .unwrap();
+        let next = s.cfg.state_dir.join("next");
+        std::fs::create_dir_all(&next).unwrap();
+        std::fs::write(next.join(mac), "test.iso\n").unwrap();
+        let menu = menu_for(&s, mac).await;
+        assert!(
+            menu.contains("choose --default iso0 --timeout 1000 "),
+            "{menu}"
+        );
+        let menu = menu_for(&s, mac).await;
+        assert!(menu.contains("choose --default local "), "{menu}");
     }
 
     #[tokio::test]
