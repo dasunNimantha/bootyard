@@ -12,6 +12,13 @@ use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use crate::arch::Arch;
 use crate::catalog::Image;
 
+/// An image as the menu shows it.
+pub struct MenuItem {
+    pub image: Image,
+    /// `Ok(description)` if it boots on this client, `Err(reason)` if not.
+    pub state: Result<String, String>,
+}
+
 /// Characters escaped in URL paths (keep `/`, `-`, `.`, `_`, `~`).
 const PATH: &AsciiSet = &NON_ALPHANUMERIC
     .remove(b'/')
@@ -34,7 +41,7 @@ pub struct MenuInput<'a> {
     pub base: &'a str,
     pub mac: &'a str,
     pub arch: Option<Arch>,
-    pub images: &'a [Image],
+    pub items: &'a [MenuItem],
     pub timeout_secs: u32,
     pub default: &'a str,
 }
@@ -42,7 +49,7 @@ pub struct MenuInput<'a> {
 /// Small script that restarts the request with the client's details.
 pub fn bootstrap(base: &str) -> String {
     format!(
-        "#!ipxe\nchain {base}/boot.ipxe?mac=${{net0/mac:hexhyp}}&buildarch=${{buildarch}}&platform=${{platform}}&version=${{version:uristring}} || shell\n"
+        "#!ipxe\nchain {base}/boot.ipxe?mac=${{net0/mac:hexhyp}}&buildarch=${{buildarch}}&platform=${{platform}}&version=${{version:uristring}}&sb=${{efi/SecureBoot:hex}} || shell\n"
     )
 }
 
@@ -72,9 +79,9 @@ pub fn render(m: &MenuInput) -> String {
     };
     s.push_str(&ev("menu", ""));
     let folders: BTreeSet<&str> = m
-        .images
+        .items
         .iter()
-        .flat_map(|i| ancestors(i.folder()))
+        .flat_map(|i| ancestors(i.image.folder()))
         .filter(|f| !f.is_empty())
         .collect();
     let folders: Vec<&str> = folders.into_iter().collect();
@@ -86,9 +93,9 @@ pub fn render(m: &MenuInput) -> String {
     };
 
     let default_label = m
-        .images
+        .items
         .iter()
-        .position(|i| i.rel == m.default)
+        .position(|i| i.image.rel == m.default && i.state.is_ok())
         .map(|i| format!("iso{i}"))
         .unwrap_or_else(|| "local".into());
     let timeout = if m.timeout_secs == 0 {
@@ -124,13 +131,25 @@ pub fn render(m: &MenuInput) -> String {
             let name = sub.rsplit('/').next().unwrap_or(sub);
             let _ = writeln!(s, "item {} {}/", folder_label(sub).unwrap(), text(name));
         }
-        for (i, img) in m
-            .images
+        for (i, it) in m
+            .items
             .iter()
             .enumerate()
-            .filter(|(_, i)| i.folder() == *folder)
+            .filter(|(_, it)| it.image.folder() == *folder)
         {
-            let _ = writeln!(s, "item iso{i} {}  ({})", text(img.name()), size(img.size));
+            match &it.state {
+                Ok(_) => {
+                    let _ = writeln!(
+                        s,
+                        "item iso{i} {}  ({})",
+                        text(it.image.name()),
+                        size(it.image.size)
+                    );
+                }
+                Err(why) => {
+                    let _ = writeln!(s, "item --gap   {}  [{}]", text(it.image.name()), text(why));
+                }
+            }
         }
         let _ = writeln!(s, "item --gap");
         let _ = writeln!(s, "item local Boot from local disk");
@@ -148,7 +167,11 @@ pub fn render(m: &MenuInput) -> String {
         let _ = writeln!(s, "choose --default {default}{t} target || goto local");
         let _ = writeln!(s, "goto ${{target}}");
     }
-    for (i, img) in m.images.iter().enumerate() {
+    for (i, it) in m.items.iter().enumerate() {
+        if it.state.is_err() {
+            continue;
+        }
+        let img = &it.image;
         let _ = writeln!(s, ":iso{i}");
         s.push_str(&ev("boot", &format!("&iso={}", url_path(&img.rel))));
         let _ = writeln!(
@@ -200,19 +223,24 @@ fn size(b: u64) -> String {
 mod tests {
     use super::*;
 
-    fn imgs() -> Vec<Image> {
+    fn imgs() -> Vec<MenuItem> {
+        let ok = |rel: &str, size| MenuItem {
+            image: Image {
+                rel: rel.into(),
+                size,
+            },
+            state: Ok("Linux".into()),
+        };
         vec![
-            Image {
-                rel: "Linux/Ubuntu/ubuntu 26.04.iso".into(),
-                size: 6_500_000_000,
-            },
-            Image {
-                rel: "Linux/mint.iso".into(),
-                size: 3_000_000_000,
-            },
-            Image {
-                rel: "win$11.iso".into(),
-                size: 5_100_000_000,
+            ok("Linux/Ubuntu/ubuntu 26.04.iso", 6_500_000_000),
+            ok("Linux/mint.iso", 3_000_000_000),
+            ok("win$11.iso", 5_100_000_000),
+            MenuItem {
+                image: Image {
+                    rel: "arm.iso".into(),
+                    size: 1_000_000_000,
+                },
+                state: Err("ARM64 only".into()),
             },
         ]
     }
@@ -224,7 +252,7 @@ mod tests {
             base: "http://10.99.0.1",
             mac: "bc-24-11-1f-be-79",
             arch: Some(Arch::X64Efi),
-            images: &images,
+            items: &images,
             timeout_secs: 5,
             default: "Linux/mint.iso",
         });
@@ -240,6 +268,9 @@ mod tests {
         assert!(s.contains("item iso2 win11.iso"));
         assert!(s.contains("/iso/win%2411.iso"));
         assert!(s.contains(":local\n") && s.contains("\nexit\n"));
+        // Images that can't boot here are shown, not selectable.
+        assert!(s.contains("item --gap   arm.iso  [ARM64 only]"));
+        assert!(!s.contains(":iso3\n"));
         // No graphics mode changes.
         assert!(!s.contains("console"));
         // Every goto/choose target exists.
@@ -264,7 +295,7 @@ mod tests {
             base: "http://10.99.0.1",
             mac: "x",
             arch: Some(Arch::Bios),
-            images: &images,
+            items: &images,
             timeout_secs: 0,
             default: "nope.iso",
         });

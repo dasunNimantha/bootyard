@@ -10,6 +10,7 @@
 #   keys K1 K2 ...      qm sendkey, 0.3 s apart (up, down, ret, esc, ...)
 #   sleep SECS
 #   shot                force a frame now
+#   next ISO            make the VM's next menu boot ISO (relative path)
 # Output: /root/byt/runs/NAME/{frames/*.ppm,events.log,timeline.txt}
 set -u
 VMID=$1 NAME=$2 STEPS=$3
@@ -55,6 +56,10 @@ for step in "${parts[@]}"; do
 		[ $ok = 1 ] && log "saw /$re/" || log "TIMEOUT waiting for /$re/ ($secs s)" ;;
 	keys) for k in "$@"; do qm sendkey "$VMID" "$k"; sleep 0.3; done; log "keys $*" ;;
 	sleep) sleep "$1"; log "slept $1" ;;
+	next)
+		mac=$(qm config "$VMID" | sed -n 's/^net0: [a-z0-9]*=\([0-9A-Fa-f:]*\).*/\1/p' | tr 'A-F:' 'a-f-')
+		pct exec "$CT" -- sh -c "mkdir -p /var/lib/bootyard/next && printf '%s' '$*' > /var/lib/bootyard/next/$mac"
+		log "next boot of $mac: $*" ;;
 	shot) qm monitor "$VMID" <<<"screendump $OUT/frames/9999_$(ts | tr -d ' ')_shot.ppm" >/dev/null 2>&1; log "shot" ;;
 	"") ;;
 	*) log "unknown step: $cmd" ;;

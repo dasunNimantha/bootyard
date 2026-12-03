@@ -3,7 +3,6 @@
 //! `sanboot` reads them block by block).
 
 use std::collections::HashMap;
-use std::io::SeekFrom;
 use std::net::SocketAddr;
 use std::sync::Arc;
 
@@ -13,13 +12,11 @@ use axum::extract::{ConnectInfo, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
-use tokio_util::io::ReaderStream;
 
 use crate::arch::Arch;
 use crate::boot::http_base;
-use crate::catalog;
-use crate::menu::{self, MenuInput};
+use crate::library::Status;
+use crate::menu::{self, MenuInput, MenuItem};
 use crate::state::{Shared, parse_mac};
 
 pub fn router(shared: Arc<Shared>) -> Router {
@@ -76,21 +73,66 @@ async fn boot_script(
         );
         return text(menu::upgrade(&base, a));
     }
+    let secure_boot = q.get("sb").is_some_and(|v| v == "01");
     s.event(
         Some(mac),
         ip,
         "script",
-        format!("iPXE {}", arch.map_or("?".into(), |a| a.to_string())),
+        format!(
+            "iPXE {}{}",
+            arch.map_or("?".into(), |a| a.to_string()),
+            if secure_boot { ", Secure Boot on" } else { "" }
+        ),
     );
-    let images = catalog::scan(&s.cfg.iso_dir);
+    let lib = s.library.clone();
+    let items = tokio::task::spawn_blocking(move || lib.items())
+        .await
+        .unwrap_or_default();
+    let items: Vec<MenuItem> = items
+        .into_iter()
+        .map(|it| {
+            let state = match &it.status {
+                Status::Ready(r) => match arch {
+                    Some(a) if !r.analysis.boots_on(a) => Err(format!("not for {a}")),
+                    Some(a) if secure_boot && !r.analysis.secure_boot_ok(a) => {
+                        Err("needs Secure Boot off".into())
+                    }
+                    _ => Ok(r.analysis.summary()),
+                },
+                Status::Copying => Err("still copying".into()),
+                Status::Failed(e) => Err(short(e)),
+            };
+            MenuItem {
+                image: it.image,
+                state,
+            }
+        })
+        .collect();
     let mac_s = q.get("mac").cloned().unwrap_or_default();
+    // One-shot choice for this machine: <state_dir>/next/<mac> names an
+    // image; it is used once.
+    let next_file = s
+        .cfg
+        .state_dir
+        .join("next")
+        .join(crate::state::mac_str(&mac).replace(':', "-"));
+    let next = std::fs::read_to_string(&next_file)
+        .ok()
+        .map(|t| t.trim().to_string());
+    if next.is_some() {
+        let _ = std::fs::remove_file(&next_file);
+    }
+    let (default, timeout) = match &next {
+        Some(n) => (n.as_str(), 1),
+        None => (s.cfg.menu.default.as_str(), s.cfg.menu.timeout_secs),
+    };
     text(menu::render(&MenuInput {
         base: &base,
         mac: &mac_s,
         arch,
-        images: &images,
-        timeout_secs: s.cfg.menu.timeout_secs,
-        default: &s.cfg.menu.default,
+        items: &items,
+        timeout_secs: timeout,
+        default,
     }))
 }
 
@@ -146,41 +188,95 @@ async fn loader(
     ([(header::CONTENT_TYPE, "application/efi")], data).into_response()
 }
 
+fn short(e: &str) -> String {
+    let e = e.split(':').next().unwrap_or(e);
+    e.chars().take(40).collect()
+}
+
 async fn iso(
     State(s): State<Arc<Shared>>,
     method: Method,
     headers: HeaderMap,
     Path(path): Path<String>,
 ) -> Response {
-    let images = catalog::scan(&s.cfg.iso_dir);
-    let Some(img) = catalog::find(&images, &path) else {
+    let lib = s.library.clone();
+    let p = path.clone();
+    let Ok(Some((file, ready))) = tokio::task::spawn_blocking(move || lib.ready(&p)).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let file_path = s.cfg.iso_dir.join(&img.rel);
-    serve_range(&file_path, img.size, &method, &headers).await
+    serve_virtual(file, ready.image.clone(), &method, &headers).await
 }
 
-/// Serves a file with single-range support (RFC 9110 §14). Multiple ranges
-/// are answered with the whole file, which RFC 9110 allows.
-pub async fn serve_range(
-    path: &std::path::Path,
-    size: u64,
+/// Serves a virtual image with single-range support.
+pub async fn serve_virtual(
+    file: std::path::PathBuf,
+    image: Arc<crate::viso::VirtualImage>,
     method: &Method,
     headers: &HeaderMap,
 ) -> Response {
+    let size = image.len();
+    let (status, start, len) = match parse_range(headers, size) {
+        Err(resp) => return resp,
+        Ok(r) => r,
+    };
+    let mut resp = if method == Method::HEAD {
+        Response::new(Body::empty())
+    } else {
+        let Ok(f) = std::fs::File::open(&file) else {
+            return StatusCode::NOT_FOUND.into_response();
+        };
+        let f = Arc::new(f);
+        const CHUNK: u64 = 256 * 1024;
+        let stream = futures_util::stream::unfold((start, start + len), move |(pos, end)| {
+            let f = f.clone();
+            let image = image.clone();
+            async move {
+                if pos >= end {
+                    return None;
+                }
+                let n = CHUNK.min(end - pos) as usize;
+                let r = tokio::task::spawn_blocking(move || {
+                    let mut buf = vec![0u8; n];
+                    image.read_at(&f, pos, &mut buf).map(|got| {
+                        buf.truncate(got);
+                        buf
+                    })
+                })
+                .await
+                .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+                match r {
+                    Ok(buf) if !buf.is_empty() => {
+                        let next = pos + buf.len() as u64;
+                        Some((
+                            Ok::<_, std::io::Error>(axum::body::Bytes::from(buf)),
+                            (next, end),
+                        ))
+                    }
+                    Ok(_) => None,
+                    Err(e) => Some((Err(e), (end, end))),
+                }
+            }
+        });
+        Response::new(Body::from_stream(stream))
+    };
+    range_headers(&mut resp, status, start, len, size);
+    resp
+}
+
+fn parse_range(headers: &HeaderMap, size: u64) -> Result<(StatusCode, u64, u64), Response> {
     let range = headers
         .get(header::RANGE)
         .and_then(|v| v.to_str().ok())
         .and_then(|v| http_range_header::parse_range_header(v).ok())
         .map(|r| r.validate(size));
-    let (status, start, len) = match range {
+    match range {
         Some(Ok(ranges)) if ranges.len() == 1 => {
             let r = &ranges[0];
-            (
+            Ok((
                 StatusCode::PARTIAL_CONTENT,
                 *r.start(),
                 r.end() - r.start() + 1,
-            )
+            ))
         }
         Some(Err(_)) => {
             let mut resp = StatusCode::RANGE_NOT_SATISFIABLE.into_response();
@@ -188,25 +284,13 @@ pub async fn serve_range(
                 header::CONTENT_RANGE,
                 HeaderValue::from_str(&format!("bytes */{size}")).unwrap(),
             );
-            return resp;
+            Err(resp)
         }
-        _ => (StatusCode::OK, 0, size),
-    };
-    let mut resp = if method == Method::HEAD {
-        Response::new(Body::empty())
-    } else {
-        let mut f = match tokio::fs::File::open(path).await {
-            Ok(f) => f,
-            Err(_) => return StatusCode::NOT_FOUND.into_response(),
-        };
-        if f.seek(SeekFrom::Start(start)).await.is_err() {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        }
-        Response::new(Body::from_stream(ReaderStream::with_capacity(
-            f.take(len),
-            256 * 1024,
-        )))
-    };
+        _ => Ok((StatusCode::OK, 0, size)),
+    }
+}
+
+fn range_headers(resp: &mut Response, status: StatusCode, start: u64, len: u64, size: u64) {
     *resp.status_mut() = status;
     let h = resp.headers_mut();
     h.insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
@@ -221,7 +305,6 @@ pub async fn serve_range(
             HeaderValue::from_str(&format!("bytes {start}-{}/{size}", start + len - 1)).unwrap(),
         );
     }
-    resp
 }
 
 #[cfg(test)]
@@ -240,7 +323,8 @@ mod tests {
             h.insert(header::RANGE, HeaderValue::from_str(r).unwrap());
         }
         let m = if head { Method::HEAD } else { Method::GET };
-        serve_range(path, size, &m, &h).await
+        let image = Arc::new(crate::viso::VirtualImage::new(size));
+        serve_virtual(path.to_path_buf(), image, &m, &h).await
     }
 
     #[tokio::test]

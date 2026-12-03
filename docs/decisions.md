@@ -19,10 +19,21 @@ Everything that talks to firmware is checked against real clients in the pve tes
 | HTTP | axum 0.8 + hyper, own Range handling (`http-range-header`) | Range on virtual ISOs (overlays) can't use tower-http's ServeFile. iPXE, OVMF HTTP Boot and wimboot only need single ranges. |
 | ISO 9660 / Joliet / RR / El Torito / UDF | **hadris-iso / hadris-udf =3.0.0-rc.4**, behind our own `iso` module | The only maintained crates that expose directory-record and extent locations (`records()` / `extents()`), which we need to repoint an initrd. Spike S2 read all 7 test ISOs. Pinned exactly because it's an rc. cdfs and iso9660 are incomplete. |
 | squashfs (NIC modules from live ISOs) | backhand | 560k downloads, pure Rust, all squashfs compressors. |
-| cpio (initrd hook archive) | cpio (newc writer) | 1.5M downloads, trivial format. Output verified with GNU cpio and the kernel. |
+| cpio (initrd hook archive) | **own newc writer** (`cpio.rs`, ~60 lines) | The format is fixed and tiny; GNU cpio extracts our output in the tests (files, modes, symlinks). Avoids a dependency for one function. |
 | Compression | flate2 (miniz_oxide), lzma-rust2, ruzstd, lz4_flex | Pure Rust, static-musl friendly, all widely used. |
 | SMB 3.1.1 for WinPE | **fork of smb-server 0.12 (MIT) in the workspace**, read-only backend over the ISO's UDF tree | Spike S3: WinPE needs SMB 3.1.1 + signing + a real user. Tested 2026-12-03 against Windows 11 24H2 WinPE: Samba works first try; smb-server negotiates 3.1.1, NTLM and signing correctly, but dropped the first 11 connections and `setup.exe` exited at once (some info classes answered "not supported"). We fork it rather than start from scratch, and fix the gaps against a Samba capture of the same session as the reference. |
 | NBD (Linux root) | own server (newstyle, fixed, read-only, structured replies optional) | The protocol is small. `nbd` is sync and stale; tokio-nbd is GPL but minimal. Tested against nbd-client and the kernel's nbd.ko. |
 | iSCSI (optional transport) | iscsi-target 1.0 evaluated later | Not needed for Windows (S3). |
 | Boot loaders | upstream iPXE 2.0.0 + wimboot 2.9.0, Microsoft-signed, pinned sha256 | No fork: Secure Boot with no MOK (S1). |
 | Config / storage / UI | toml, rusqlite (bundled), askama + htmx, rustls via axum-server | Same proven stack as stashd and cubbyd. |
+
+## Secure Boot and unsigned ISOs
+
+Some distributions ship UEFI loaders without an Authenticode signature (in
+the test set: Kali installer, Manjaro, SystemRescue). Firmware with Secure
+Boot on refuses them ("Security Policy Violation"), from USB too. bootyard
+reads each ISO's `\EFI\BOOT\BOOT*.EFI` (path matched case-insensitively:
+distros use BOOTX64.EFI, bootx64.efi and BOOTx64.EFI) and checks for a
+certificate table. The menu request reports the client's Secure Boot state
+from iPXE (`${efi/SecureBoot:hex}`), and on Secure Boot clients unsigned
+images are listed as "needs Secure Boot off" instead of failing at boot.

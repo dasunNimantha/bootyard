@@ -11,7 +11,7 @@ use tracing_subscriber::EnvFilter;
 
 use bootyard::config::{self, Config};
 use bootyard::state::Shared;
-use bootyard::{boot, catalog, dhcp, http, net, tftp};
+use bootyard::{boot, dhcp, http, net, tftp};
 
 #[derive(Parser)]
 #[command(
@@ -67,10 +67,19 @@ fn check(path: PathBuf) -> Result<(), String> {
         "interface {} ({}/{}), DHCP {:?}",
         cfg.interface, iface.addr, iface.netmask, cfg.dhcp.mode
     );
-    let images = catalog::scan(&cfg.iso_dir);
-    println!("{} image(s) in {}:", images.len(), cfg.iso_dir.display());
-    for i in &images {
-        println!("  {}  ({} bytes)", i.rel, i.size);
+    let lib = bootyard::library::Library::new(
+        cfg.iso_dir.clone(),
+        std::sync::Arc::new(|_: &bootyard::iso::Analysis| Vec::new()),
+    );
+    let items = lib.items();
+    println!("{} image(s) in {}:", items.len(), cfg.iso_dir.display());
+    for i in &items {
+        let what = match &i.status {
+            bootyard::library::Status::Ready(r) => r.analysis.summary(),
+            bootyard::library::Status::Copying => "still being copied".into(),
+            bootyard::library::Status::Failed(e) => format!("not usable: {e}"),
+        };
+        println!("  {}  ({})", i.image.rel, what);
     }
     Ok(())
 }
@@ -94,6 +103,8 @@ fn serve(path: PathBuf) -> Result<(), String> {
             shared.cfg.dhcp.mode,
             shared.cfg.iso_dir.display()
         );
+
+        tokio::spawn(bootyard::library::refresh_loop(shared.library.clone()));
 
         let tftp_sock = tokio::net::UdpSocket::bind((iface.addr, 69))
             .await

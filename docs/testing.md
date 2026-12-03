@@ -38,3 +38,22 @@ Matrix passed on 2026-12-03 (menu reached):
 
 Not covered by VMs: a real BIOS PXE ROM (non-iPXE) loading
 `bios/undionly.kpxe`. That needs physical hardware.
+
+### Slice 2: virtual images (2026-12-03)
+
+Every Linux ISO is served as a virtual image with each initrd moved past the
+end of the ISO and extended by a cpio archive (empty for now). The goal:
+reach the same point as booting the raw ISO, which is the distro's initrd
+running and looking for its live medium (found over NBD in slice 3).
+
+| ISO | UEFI x64 + Secure Boot | BIOS |
+|---|---|---|
+| Ubuntu 26.04 (casper) | initrd running (splash) | initrd running (splash) |
+| Mint 22.2 (casper) | GRUB → kernel → initrd, waits for medium | — |
+| SystemRescue 13.03 (archiso) | unsigned: shown as "needs Secure Boot off" | archiso hooks, waits for RESCUE1303 |
+| Manjaro 25.0.3 (archiso) | unsigned: shown as "needs Secure Boot off" | archiso hooks, waits for MANJARO_CINNAMON |
+| Kali 2026.1 installer (d-i) | unsigned: shown as "needs Secure Boot off" | installer language screen |
+
+Use `next ISO` in byt.sh scenarios to pick an image by name (writes the
+one-shot `<state_dir>/next/<mac>` file); counting menu keys breaks when
+entries are greyed out.
