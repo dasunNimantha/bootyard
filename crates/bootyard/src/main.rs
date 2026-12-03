@@ -1,6 +1,121 @@
 //! bootyard: network boot server.
 #![forbid(unsafe_code)]
 
-fn main() {
-    println!("bootyard {}", env!("CARGO_PKG_VERSION"));
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::sync::Arc;
+
+use clap::{Parser, Subcommand};
+use tracing_subscriber::EnvFilter;
+
+use bootyard::config::{self, Config};
+use bootyard::state::Shared;
+use bootyard::{boot, catalog, dhcp, http, net, tftp};
+
+#[derive(Parser)]
+#[command(
+    version,
+    about = "Network-boot any ISO: BIOS, UEFI, ARM64, Secure Boot"
+)]
+struct Cli {
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// Run the DHCP, TFTP and HTTP services.
+    Serve {
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+    /// Check the configuration and list the images found.
+    Check {
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
+}
+
+fn main() -> ExitCode {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_env("BOOTYARD_LOG").unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .with_target(false)
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+        .init();
+    let cli = Cli::parse();
+    let r = match cli.cmd {
+        Cmd::Serve { config } => serve(config),
+        Cmd::Check { config } => check(config),
+    };
+    match r {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("bootyard: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn check(path: PathBuf) -> Result<(), String> {
+    let cfg = Config::load(&path)?;
+    let iface = net::lookup_iface(&cfg.interface, cfg.address).map_err(|e| e.to_string())?;
+    println!(
+        "interface {} ({}/{}), DHCP {:?}",
+        cfg.interface, iface.addr, iface.netmask, cfg.dhcp.mode
+    );
+    let images = catalog::scan(&cfg.iso_dir);
+    println!("{} image(s) in {}:", images.len(), cfg.iso_dir.display());
+    for i in &images {
+        println!("  {}  ({} bytes)", i.rel, i.size);
+    }
+    Ok(())
+}
+
+fn serve(path: PathBuf) -> Result<(), String> {
+    let cfg = Config::load(&path)?;
+    let iface = net::lookup_iface(&cfg.interface, cfg.address).map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&cfg.state_dir)
+        .map_err(|e| format!("{}: {e}", cfg.state_dir.display()))?;
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    rt.block_on(async move {
+        let shared = Arc::new(Shared::new(cfg, iface));
+        tracing::info!(
+            "bootyard {} on {} ({}), DHCP {:?}, images in {}",
+            env!("CARGO_PKG_VERSION"),
+            shared.cfg.interface,
+            iface.addr,
+            shared.cfg.dhcp.mode,
+            shared.cfg.iso_dir.display()
+        );
+
+        let tftp_sock = tokio::net::UdpSocket::bind((iface.addr, 69))
+            .await
+            .map_err(|e| format!("TFTP bind {}:69: {e}", iface.addr))?;
+        let s = shared.clone();
+        let resolve: tftp::Resolver =
+            Arc::new(move |p: &str, ip: Ipv4Addr| boot::tftp_file(&s, p, ip));
+        let tftp_task = tftp::serve(tftp_sock, iface.addr, resolve);
+
+        let http_addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, shared.cfg.http_port));
+        let listener = tokio::net::TcpListener::bind(http_addr)
+            .await
+            .map_err(|e| format!("HTTP bind {http_addr}: {e}"))?;
+        let app = http::router(shared.clone()).into_make_service_with_connect_info::<SocketAddr>();
+        let http_task = async move { axum::serve(listener, app).await };
+
+        let dhcp_task = dhcp::run(shared.clone());
+        tokio::select! {
+            r = dhcp_task => r.map_err(|e| format!("DHCP: {e}")),
+            r = tftp_task => r.map_err(|e| format!("TFTP: {e}")),
+            r = http_task => r.map_err(|e| format!("HTTP: {e}")),
+            _ = tokio::signal::ctrl_c() => { tracing::info!("stopping"); Ok(()) }
+        }
+    })
 }
