@@ -325,8 +325,7 @@ mod tests {
             "{n}"
         );
         assert!(
-            !n.contains("10.0.0.20")
-                && n.contains("\tarchiso_param=\"archisolabel=RESCUE1303\"\n")
+            !n.contains("10.0.0.20") && n.contains("\tarchiso_param=\"archisolabel=RESCUE1303\"\n")
         );
         assert!(n.contains("archisobasedir=sysresccd $archiso_param iomem=relaxed"));
         // On a kernel line next to archisobasedir; nothing else changes.

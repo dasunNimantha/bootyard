@@ -46,8 +46,15 @@ impl Section {
     pub fn for_linux(file_name: &str) -> Section {
         let n = file_name.to_ascii_lowercase();
         const TOOLS: [&str; 9] = [
-            "rescue", "gparted", "clonezilla", "memtest", "hirens", "shredos", "rescuezilla",
-            "partedmagic", "boot-repair",
+            "rescue",
+            "gparted",
+            "clonezilla",
+            "memtest",
+            "hirens",
+            "shredos",
+            "rescuezilla",
+            "partedmagic",
+            "boot-repair",
         ];
         if TOOLS.iter().any(|t| n.contains(t)) {
             Section::Tools
@@ -325,7 +332,10 @@ pub fn render(m: &MenuInput) -> String {
                 text(&friendly_name(it.image.name())),
                 text(why)
             );
-            let _ = writeln!(s, "prompt --timeout 8000 Press any key to return to the menu ||");
+            let _ = writeln!(
+                s,
+                "prompt --timeout 8000 Press any key to return to the menu ||"
+            );
             let _ = writeln!(s, "goto top");
             continue;
         }
@@ -501,7 +511,9 @@ mod tests {
         // `$` never reaches the script as text, only percent-encoded.
         assert!(s.contains("item iso2 Win_11 (5.1 GB)"), "{s}");
         // Windows images boot through wimboot.
-        assert!(s.contains("imgfree\necho Starting Windows Setup from win_11.iso: loading Windows PE"));
+        assert!(
+            s.contains("imgfree\necho Starting Windows Setup from win_11.iso: loading Windows PE")
+        );
         assert!(s.contains("...\nkernel http://10.99.0.1/loader/x64/wimboot"));
         // No answer file configured: not requested (iPXE would print an error).
         assert!(!s.contains("autounattend.xml"));
@@ -515,7 +527,10 @@ mod tests {
         assert!(s.contains(":local\n") && s.contains("\nexit\n"));
         // Images that can't boot here are shown, not selectable.
         assert!(s.contains("item no3 Arm [ARM64 only]"));
-        assert!(!s.contains(":iso3\n") && s.contains(":no3\necho Arm can't start on this machine: ARM64 only."));
+        assert!(
+            !s.contains(":iso3\n")
+                && s.contains(":no3\necho Arm can't start on this machine: ARM64 only.")
+        );
         // No graphics mode changes.
         assert!(!s.contains("console"));
         // Every goto/choose target exists.
@@ -536,10 +551,22 @@ mod tests {
     #[test]
     fn friendly_names() {
         for (file, want) in [
-            ("en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso", "Windows 11 IoT Enterprise LTSC 2024"),
-            ("kali-linux-2026.1-installer-amd64.iso", "Kali Linux 2026.1 Installer"),
-            ("linuxmint-22.2-cinnamon-64bit.iso", "Linux Mint 22.2 Cinnamon"),
-            ("manjaro-cinnamon-25.0.3-250609-linux612.iso", "Manjaro Cinnamon 25.0.3"),
+            (
+                "en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso",
+                "Windows 11 IoT Enterprise LTSC 2024",
+            ),
+            (
+                "kali-linux-2026.1-installer-amd64.iso",
+                "Kali Linux 2026.1 Installer",
+            ),
+            (
+                "linuxmint-22.2-cinnamon-64bit.iso",
+                "Linux Mint 22.2 Cinnamon",
+            ),
+            (
+                "manjaro-cinnamon-25.0.3-250609-linux612.iso",
+                "Manjaro Cinnamon 25.0.3",
+            ),
             ("systemrescue-13.03-remote.iso", "SystemRescue 13.03 Remote"),
             ("ubuntu-26.04-desktop-amd64.iso", "Ubuntu 26.04 Desktop"),
             ("x64.iso", "x64"),

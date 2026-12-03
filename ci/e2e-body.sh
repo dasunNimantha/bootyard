@@ -40,7 +40,7 @@ addr=$(ip -4 -o addr show dev "$iface" | awk '{print $4}' | cut -d/ -f1 | head -
 B=http://$addr
 echo "== boot menu, TFTP, HTTP ranges"
 menu=$(curl -fsS "$B/boot.ipxe?mac=52-54-00-12-34-56&buildarch=x86_64&platform=efi&version=2.0.0")
-echo "$menu" | grep -q 'item iso0 e2e.iso' || { echo "$menu"; fail "ISO not in menu"; }
+echo "$menu" | grep -q 'item iso0 E2e (' || { echo "$menu"; fail "ISO not in menu"; }
 echo "$menu" | grep -q "sanboot --no-describe $B/iso/Linux/e2e.iso" || fail "sanboot line"
 curl -fsS -o /tmp/shim.efi "tftp://$addr/x64/shim.efi" || fail "tftp"
 [ "$(head -c 2 /tmp/shim.efi)" = MZ ] || fail "tftp shim not a PE file"
@@ -59,7 +59,7 @@ code=$(c -o /dev/null -w '%{http_code}' --data-urlencode csrf=wrong $U/machines/
 echo "== restart"
 if [ -d /run/systemd/system ]; then systemctl restart bootyard; else rc-service bootyard restart >/dev/null 2>&1; fi
 for _ in $(seq 1 50); do curl -sk -o /dev/null $U/ && break; sleep 0.2; done
-c $U/ | grep -q 'Dashboard' || fail "UI after restart"
+c $U/ | grep -q 'Boot server' || fail "UI after restart"
 
 echo "== resources"
 p=$(pgrep -f 'bootyard serve' | head -n1)
