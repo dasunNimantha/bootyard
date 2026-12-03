@@ -216,6 +216,13 @@ async fn win_file(
             let pw = crate::smb::password(&s.cfg.state_dir).unwrap_or_default();
             text(crate::windows::agent_ini(&s, &path, &mac, &pw))
         }
+        "autounattend.xml" => match &s.cfg.windows.unattend {
+            Some(f) => match std::fs::read(f) {
+                Ok(d) => ([(header::CONTENT_TYPE, "application/xml")], d).into_response(),
+                Err(_) => StatusCode::NOT_FOUND.into_response(),
+            },
+            None => StatusCode::NOT_FOUND.into_response(),
+        },
         "yard-agent.exe" => (
             [(header::CONTENT_TYPE, "application/octet-stream")],
             crate::windows::AGENT_X86_64,

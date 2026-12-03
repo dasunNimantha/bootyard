@@ -197,6 +197,12 @@ pub fn render(m: &MenuInput) -> String {
                 "initrd --name yard-agent.exe {}/win/yard-agent.exe/{rel} || goto failed",
                 m.base
             );
+            // Only there when an answer file is configured.
+            let _ = writeln!(
+                s,
+                "initrd --name autounattend.xml {}/win/autounattend.xml/{rel} ||",
+                m.base
+            );
             let _ = writeln!(
                 s,
                 "initrd --name boot.wim {}/win/boot.wim/{rel} || goto failed",

@@ -49,6 +49,11 @@ pub async fn serve(iso_dir: &Path, port: u16, password: &str) -> std::io::Result
         .listen(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))
         .user(USER, password)
         .require_signing(true)
+        // A client that restarts (WinPE after a reset) reuses its address and
+        // first source port; its old connection is still open here and the
+        // new one is refused until that goes. Keep-alive probes reach the
+        // restarted client, which resets the stale connection within ~10 s.
+        .tcp_keepalive(Some(std::time::Duration::from_secs(10)))
         .share(Share::new(SHARE, backend).user(USER, Access::Read))
         .build()
         .map_err(|e| std::io::Error::other(e.to_string()))?;

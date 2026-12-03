@@ -206,8 +206,10 @@ fn main() {
     log(&format!("yard-agent: server {server}, image {image}"));
 
     let share = format!("\\\\{server}\\{}", get("share"));
+    // Up to 5 minutes: right after a restart the server may still hold this
+    // machine's previous connection for a few seconds.
     let mut mapped = false;
-    for _ in 0..30 {
+    for attempt in 0..150 {
         if win::run(
             "net",
             &[
@@ -219,6 +221,9 @@ fn main() {
         ) {
             mapped = true;
             break;
+        }
+        if attempt % 15 == 14 {
+            event("agent-waiting-smb", &format!("attempt {}", attempt + 1));
         }
         std::thread::sleep(Duration::from_secs(2));
     }
@@ -275,7 +280,13 @@ fn main() {
         Some(d) => {
             log(&format!("yard-agent: running {d}\\setup.exe"));
             event("setup-start", &d);
-            let _ = std::process::Command::new(format!("{d}\\setup.exe")).status();
+            let answer = format!("{sys}\\System32\\autounattend.xml");
+            let mut setup = std::process::Command::new(format!("{d}\\setup.exe"));
+            if std::path::Path::new(&answer).exists() {
+                log("yard-agent: unattended install (answer file from bootyard)");
+                setup.arg(format!("/unattend:{answer}"));
+            }
+            let _ = setup.status();
             event("setup-exit", &d);
         }
         None => {

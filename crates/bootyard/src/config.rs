@@ -42,6 +42,9 @@ pub struct Windows {
     /// account requirement during Setup. Off unless you turn it on.
     #[serde(default)]
     pub bypass_win11: bool,
+    /// An answer file (autounattend.xml) for unattended Windows installs.
+    #[serde(default)]
+    pub unattend: Option<PathBuf>,
 }
 
 impl Default for Windows {
@@ -49,6 +52,7 @@ impl Default for Windows {
         Windows {
             smb_port: default_smb_port(),
             bypass_win11: false,
+            unattend: None,
         }
     }
 }
