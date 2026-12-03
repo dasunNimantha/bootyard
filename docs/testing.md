@@ -52,9 +52,10 @@ deploys it (and checks its sha256 in the CT), then runs `ci/pve/byt.sh` on
 pve. byt.sh starts the VM fresh and records a screenshot every second,
 keeping only frames that changed. It waits on bootyard's boot events and
 sends keys when they arrive. Results go to a contact sheet plus the event
-log. Example:
+log (in `target/pve-runs/`, or `$BYT_OUT`). Set `BYT_PVE` to the Proxmox
+host (`root@<host>`) first. Example:
 
-    ci/pve/run.sh --deploy 951 bios-ubuntu \
+    BYT_PVE=root@pve ci/pve/run.sh --deploy 951 bios-ubuntu \
       'start; wait stage="menu" 60; keys up ret; wait stage="boot" 20; sleep 45; shot'
 
 Matrix passed on 2026-12-03 (menu reached):
