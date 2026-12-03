@@ -41,7 +41,10 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Image>) {
     for e in rd.flatten() {
         let name = e.file_name();
         let Some(name) = name.to_str() else { continue };
-        if name.starts_with('.') {
+        if !safe_name(name) {
+            if !name.starts_with('.') {
+                tracing::warn!(name = ?name, dir = %dir.display(), "skipping a name with control characters or a backslash");
+            }
             continue;
         }
         let Ok(path) = e.path().canonicalize() else {
@@ -70,6 +73,14 @@ fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<Image>) {
     }
 }
 
+/// Names bootyard serves: not hidden, and nothing that could break out of a
+/// generated script or settings file (control characters such as line
+/// breaks) or of the folder (a backslash, which some clients read as a
+/// separator).
+pub fn safe_name(name: &str) -> bool {
+    !name.is_empty() && !name.starts_with('.') && !name.chars().any(|c| c.is_control() || c == '\\')
+}
+
 /// Finds an image by its relative path (the only way HTTP paths map to files,
 /// so nothing outside the catalog can be read).
 pub fn find<'a>(images: &'a [Image], rel: &str) -> Option<&'a Image> {
@@ -89,6 +100,10 @@ mod tests {
         std::fs::write(p.join("Linux/Ubuntu/a.ISO"), b"1234").unwrap();
         std::fs::write(p.join("notes.txt"), b"x").unwrap();
         std::fs::write(p.join(".hidden.iso"), b"x").unwrap();
+        // Names that could inject lines or escape the folder are skipped.
+        std::fs::write(p.join("w\nserver=10.0.0.66\n.iso"), b"x").unwrap();
+        std::fs::create_dir_all(p.join("a\\..\\..\\x")).unwrap();
+        std::fs::write(p.join("a\\..\\..\\x/t.iso"), b"x").unwrap();
         let outside = tempfile::tempdir().unwrap();
         std::fs::write(outside.path().join("x.iso"), b"x").unwrap();
         std::os::unix::fs::symlink(outside.path().join("x.iso"), p.join("link.iso")).unwrap();

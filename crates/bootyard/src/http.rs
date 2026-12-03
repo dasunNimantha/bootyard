@@ -223,8 +223,12 @@ async fn win_file(
     match file.as_str() {
         "winpeshl.ini" => text(crate::windows::WINPESHL.into()),
         "bootyard.ini" => {
-            let mac = q.get("mac").cloned().unwrap_or_default();
-            s.event(parse_mac(&mac), None, "win-boot", path.clone());
+            // Canonical form only: the value goes into the agent's settings.
+            let mac_raw = q.get("mac").and_then(|m| parse_mac(m));
+            let mac = mac_raw
+                .map(|m| crate::state::mac_str(&m))
+                .unwrap_or_default();
+            s.event(mac_raw, None, "win-boot", path.clone());
             let pw = crate::smb::password(&s.cfg.state_dir).unwrap_or_default();
             text(crate::windows::agent_ini(&s, &path, &mac, &pw))
         }

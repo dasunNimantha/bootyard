@@ -33,10 +33,20 @@ pub fn url_path(rel: &str) -> String {
     utf8_percent_encode(rel, PATH).to_string()
 }
 
-/// Text safe for an iPXE script line: no control characters and no `$`
-/// (iPXE expands `${...}` everywhere).
+/// Text safe for an iPXE script line. iPXE expands `${...}` anywhere,
+/// splits on spaces and treats `;`, `&&`, `||` and `#` as syntax, so only
+/// letters, digits, spaces and plain punctuation pass; anything else
+/// becomes `_` (a file named `x ; goto iso3 ;.iso` must not run commands).
 fn text(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control() && *c != '$').collect()
+    s.chars()
+        .map(|c| {
+            if c.is_alphanumeric() || " ._-+()[],@=~".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
 }
 
 pub struct MenuInput<'a> {
@@ -316,7 +326,7 @@ mod tests {
             "sanboot --no-describe http://10.99.0.1/iso/Linux/Ubuntu/ubuntu%2026.04.iso"
         ));
         // `$` never reaches the script as text, only percent-encoded.
-        assert!(s.contains("item iso2 win11.iso"));
+        assert!(s.contains("item iso2 win_11.iso"));
         // Windows images boot through wimboot.
         assert!(s.contains("imgfree\nkernel http://10.99.0.1/loader/x64/wimboot"));
         // Progress events don't leave images behind.
@@ -343,6 +353,42 @@ mod tests {
                     s.contains(&format!("\n:{label}\n")),
                     "missing label {label}"
                 );
+            }
+        }
+    }
+
+    #[test]
+    fn names_cannot_inject_ipxe_commands() {
+        for evil in [
+            "x ; goto iso3 ;.iso",
+            "a && chain http://evil/x.iso",
+            "b || shell.iso",
+            "c #x.iso",
+            "d ${net0/mac}.iso",
+        ] {
+            let images = vec![MenuItem {
+                image: Image {
+                    rel: format!("dir; goto x/{evil}"),
+                    size: 1,
+                },
+                state: Ok("Linux".into()),
+                windows: false,
+            }];
+            let s = render(&MenuInput {
+                base: "http://10.99.0.1",
+                mac: "m",
+                arch: Some(Arch::X64Efi),
+                items: &images,
+                timeout_secs: 5,
+                default: "local",
+            });
+            for line in s
+                .lines()
+                .filter(|l| l.starts_with("item ") || l.starts_with("menu "))
+            {
+                for tok in [";", "&&", "||", "#", "$"] {
+                    assert!(!line.contains(tok), "{tok:?} in {line:?}");
+                }
             }
         }
     }

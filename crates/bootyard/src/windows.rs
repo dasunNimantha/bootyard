@@ -13,8 +13,13 @@ pub static AGENT_X86_64: &[u8] = include_bytes!(concat!(
 
 pub const WINPESHL: &str = "[LaunchApps]\r\n%SYSTEMROOT%\\System32\\yard-agent.exe\r\n";
 
-/// The agent's settings for one boot (CRLF, `key=value`).
+/// The agent's settings for one boot (CRLF, `key=value`). Control
+/// characters are dropped (the catalog never serves such names; this is a
+/// second line of defence against injecting extra settings).
 pub fn agent_ini(s: &Shared, image: &str, mac: &str, password: &str) -> String {
+    let clean = |v: &str| -> String { v.chars().filter(|c| !c.is_control()).collect() };
+    let (image, mac) = (clean(image), clean(mac));
+    let (image, mac) = (image.as_str(), mac.as_str());
     let lines = [
         format!("server={}", s.iface.addr),
         format!("http_port={}", s.cfg.http_port),
