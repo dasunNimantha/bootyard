@@ -75,7 +75,7 @@ pub fn render(m: &MenuInput) -> String {
     let mut s = String::from("#!ipxe\n");
     let ev = |stage: &str, extra: &str| {
         format!(
-            "imgfetch {}/event?stage={stage}&mac={}{extra} ||\n",
+            "imgfetch --name byt-event {}/event?stage={stage}&mac={}{extra} && imgfree byt-event ||\n",
             m.base, m.mac
         )
     };
@@ -179,33 +179,45 @@ pub fn render(m: &MenuInput) -> String {
         if it.windows {
             // wimboot (Microsoft-signed) with the files it needs, read
             // straight from the ISO, plus bootyard's agent and its settings.
+            // Each file is named twice: `--name` for UEFI (wimboot reads the
+            // images by name) and the trailing argument for BIOS (iPXE puts
+            // that name on the CPIO archive it hands to wimboot).
+            //
+            // straight from the ISO, plus bootyard's agent and its settings.
             let dir = m.arch.unwrap_or(Arch::X64Efi).dir();
             let rel = url_path(&img.rel);
+            // On BIOS iPXE hands wimboot every registered image as one CPIO
+            // archive; earlier scripts would be in it as raw data.
+            let _ = writeln!(s, "imgfree");
             let _ = writeln!(s, "kernel {}/loader/{dir}/wimboot || goto failed", m.base);
             for name in ["bootmgr", "BCD", "boot.sdi"] {
-                let _ = writeln!(s, "initrd --name {name} {}/win/{name}/{rel} ||", m.base);
+                let _ = writeln!(
+                    s,
+                    "initrd --name {name} {}/win/{name}/{rel} {name} ||",
+                    m.base
+                );
             }
             for name in ["winpeshl.ini", "bootyard.ini"] {
                 let _ = writeln!(
                     s,
-                    "initrd --name {name} {}/win/{name}/{rel}?mac={} || goto failed",
+                    "initrd --name {name} {}/win/{name}/{rel}?mac={} {name} || goto failed",
                     m.base, m.mac
                 );
             }
             let _ = writeln!(
                 s,
-                "initrd --name yard-agent.exe {}/win/yard-agent.exe/{rel} || goto failed",
+                "initrd --name yard-agent.exe {}/win/yard-agent.exe/{rel} yard-agent.exe || goto failed",
                 m.base
             );
             // Only there when an answer file is configured.
             let _ = writeln!(
                 s,
-                "initrd --name autounattend.xml {}/win/autounattend.xml/{rel} ||",
+                "initrd --name autounattend.xml {}/win/autounattend.xml/{rel} autounattend.xml ||",
                 m.base
             );
             let _ = writeln!(
                 s,
-                "initrd --name boot.wim {}/win/boot.wim/{rel} || goto failed",
+                "initrd --name boot.wim {}/win/boot.wim/{rel} boot.wim || goto failed",
                 m.base
             );
             let _ = writeln!(s, "boot || goto failed");
@@ -306,9 +318,14 @@ mod tests {
         // `$` never reaches the script as text, only percent-encoded.
         assert!(s.contains("item iso2 win11.iso"));
         // Windows images boot through wimboot.
-        assert!(s.contains("kernel http://10.99.0.1/loader/x64/wimboot"));
-        assert!(s.contains("initrd --name boot.wim http://10.99.0.1/win/boot.wim/win%2411.iso"));
-        assert!(s.contains("initrd --name bootyard.ini http://10.99.0.1/win/bootyard.ini/win%2411.iso?mac=bc-24-11-1f-be-79"));
+        assert!(s.contains("imgfree\nkernel http://10.99.0.1/loader/x64/wimboot"));
+        // Progress events don't leave images behind.
+        assert!(s.contains("imgfetch --name byt-event http://10.99.0.1/event?stage=menu"));
+        assert!(s.contains("&& imgfree byt-event ||"));
+        assert!(s.contains(
+            "initrd --name boot.wim http://10.99.0.1/win/boot.wim/win%2411.iso boot.wim "
+        ));
+        assert!(s.contains("initrd --name bootyard.ini http://10.99.0.1/win/bootyard.ini/win%2411.iso?mac=bc-24-11-1f-be-79 bootyard.ini "));
         assert!(s.contains(":local\n") && s.contains("\nexit\n"));
         // Images that can't boot here are shown, not selectable.
         assert!(s.contains("item --gap   arm.iso  [ARM64 only]"));
