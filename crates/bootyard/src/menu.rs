@@ -19,7 +19,108 @@ pub struct MenuItem {
     pub state: Result<String, String>,
     /// Windows Setup/PE: booted with wimboot instead of sanboot.
     pub windows: bool,
+    /// The menu section it is listed under.
+    pub section: Section,
 }
+
+/// Menu sections, in the order they are shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Section {
+    Linux,
+    Windows,
+    Tools,
+    Other,
+}
+
+impl Section {
+    fn title(self) -> &'static str {
+        match self {
+            Section::Linux => "Linux",
+            Section::Windows => "Windows",
+            Section::Tools => "Tools",
+            Section::Other => "Other",
+        }
+    }
+
+    /// Rescue and disk tools go under Tools, other Linux images under Linux.
+    pub fn for_linux(file_name: &str) -> Section {
+        let n = file_name.to_ascii_lowercase();
+        const TOOLS: [&str; 9] = [
+            "rescue", "gparted", "clonezilla", "memtest", "hirens", "shredos", "rescuezilla",
+            "partedmagic", "boot-repair",
+        ];
+        if TOOLS.iter().any(|t| n.contains(t)) {
+            Section::Tools
+        } else {
+            Section::Linux
+        }
+    }
+}
+
+/// A readable name from an ISO file name: `linuxmint-22.2-cinnamon-64bit.iso`
+/// becomes "Linux Mint 22.2 Cinnamon". Architecture, language, media and
+/// build-hash parts are left out.
+pub fn friendly_name(file_name: &str) -> String {
+    let stem = file_name
+        .strip_suffix(".iso")
+        .or_else(|| file_name.strip_suffix(".ISO"))
+        .unwrap_or(file_name);
+    let words: Vec<&str> = stem
+        .split(['-', '_', ' '])
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut out: Vec<String> = Vec::new();
+    for (i, w) in words.iter().enumerate() {
+        let l = w.to_ascii_lowercase();
+        let drop = matches!(
+            l.as_str(),
+            "amd64" | "x86" | "64" | "x64" | "x86_64" | "64bit" | "32bit" | "i386" | "i686"
+                | "arm64" | "aarch64" | "dvd" | "cd" | "iso" | "hybrid" | "live"
+        ) || (i < 2 && matches!(l.as_str(), "en" | "us" | "gb"))
+            // Build hashes (f6b14814), dates (250609) and kernel tags (linux612).
+            || (l.len() >= 6 && l.chars().all(|c| c.is_ascii_hexdigit()) && l.chars().any(|c| c.is_ascii_alphabetic()))
+            || (l.len() == 6 && l.chars().all(|c| c.is_ascii_digit()))
+            || (l.starts_with("linux") && l.len() > 5 && l[5..].chars().all(|c| c.is_ascii_digit()));
+        if drop {
+            continue;
+        }
+        let pretty = match l.as_str() {
+            "linuxmint" => "Linux Mint".to_string(),
+            "systemrescue" | "systemrescuecd" => "SystemRescue".into(),
+            "iot" => "IoT".into(),
+            "ltsc" | "lts" | "kde" | "xfce" | "lxqt" => l.to_ascii_uppercase(),
+            "opensuse" => "openSUSE".into(),
+            "popos" | "pop" if i == 0 => "Pop!_OS".into(),
+            _ if l.chars().next().is_some_and(|c| c.is_ascii_digit()) => (*w).to_string(),
+            _ => {
+                let mut c = l.chars();
+                match c.next() {
+                    Some(f) => f.to_ascii_uppercase().to_string() + c.as_str(),
+                    None => String::new(),
+                }
+            }
+        };
+        out.push(pretty);
+    }
+    if out.is_empty() {
+        stem.to_string()
+    } else {
+        out.join(" ")
+    }
+}
+
+/// Colours for iPXE's text console (the 8 basic colours; the signed iPXE has
+/// no framebuffer console): black background, cyan accents, the selected
+/// entry black on cyan, like bootyard's admin UI.
+/// The BIOS build has no `cpair`; it keeps iPXE's own colours.
+const THEME: &str = "cpair --foreground 7 --background 0 0 ||\n\
+cpair --foreground 7 --background 0 1 ||\n\
+cpair --foreground 0 --background 6 2 ||\n\
+cpair --foreground 6 --background 0 3 ||\n";
+
+/// Longest name shown (iPXE squeezes repeated spaces, so there are no
+/// columns to align).
+const NAME_COLS: usize = 58;
 
 /// Characters escaped in URL paths (keep `/`, `-`, `.`, `_`, `~`).
 const PATH: &AsciiSet = &NON_ALPHANUMERIC
@@ -98,6 +199,14 @@ pub fn render(m: &MenuInput) -> String {
         )
     };
     s.push_str(&ev("menu", ""));
+    s.push_str(THEME);
+    let server = m
+        .base
+        .trim_start_matches("http://")
+        .trim_start_matches("https://")
+        .split([':', '/'])
+        .next()
+        .unwrap_or("");
     let folders: BTreeSet<&str> = m
         .items
         .iter()
@@ -131,13 +240,14 @@ pub fn render(m: &MenuInput) -> String {
     }
     for (folder, label) in &menus {
         let _ = writeln!(s, ":{label}");
+        let arch = m.arch.map(|a| format!("  -  {a}")).unwrap_or_default();
         let title = if folder.is_empty() {
-            "bootyard".to_string()
+            format!("bootyard  -  {server}{arch}")
         } else {
-            format!("bootyard / {}", text(folder))
+            format!("bootyard  /  {folder}")
         };
-        let arch = m.arch.map(|a| format!(" ({a})")).unwrap_or_default();
-        let _ = writeln!(s, "menu {}{arch}", text(&title));
+        let _ = writeln!(s, "menu {}", text(&title));
+        let _ = writeln!(s, "item --gap");
         if !folder.is_empty() {
             let parent = folder.rsplit_once('/').map_or("", |(p, _)| p);
             let up = if parent.is_empty() {
@@ -145,35 +255,54 @@ pub fn render(m: &MenuInput) -> String {
             } else {
                 folder_label(parent).unwrap()
             };
-            let _ = writeln!(s, "item {up} ..");
+            let _ = writeln!(s, "item --key b {up} < Back  (B)");
         }
-        for sub in folders.iter().filter(|x| parent_of(x) == *folder) {
-            let name = sub.rsplit('/').next().unwrap_or(sub);
-            let _ = writeln!(s, "item {} {}/", folder_label(sub).unwrap(), text(name));
-        }
-        for (i, it) in m
+        let subs: Vec<&&str> = folders.iter().filter(|x| parent_of(x) == *folder).collect();
+        let here: Vec<(usize, &MenuItem)> = m
             .items
             .iter()
             .enumerate()
             .filter(|(_, it)| it.image.folder() == *folder)
-        {
-            match &it.state {
-                Ok(_) => {
-                    let _ = writeln!(
-                        s,
-                        "item iso{i} {}  ({})",
-                        text(it.image.name()),
-                        size(it.image.size)
-                    );
-                }
-                Err(why) => {
-                    let _ = writeln!(s, "item --gap   {}  [{}]", text(it.image.name()), text(why));
+            .collect();
+        let mut sections: Vec<Section> = here.iter().map(|(_, it)| it.section).collect();
+        sections.sort();
+        sections.dedup();
+        for sec in sections {
+            let _ = writeln!(s, "item --gap {}", sec.title().to_ascii_uppercase());
+            for (i, it) in here.iter().filter(|(_, it)| it.section == sec) {
+                let name = clip(&text(&friendly_name(it.image.name())), NAME_COLS);
+                match &it.state {
+                    Ok(_) => {
+                        let _ = writeln!(s, "item iso{i} {name} ({})", size(it.image.size));
+                    }
+                    // Listed so it can be found; choosing it says why it
+                    // can't start here.
+                    Err(why) => {
+                        let _ = writeln!(s, "item no{i} {name} [{}]", text(why));
+                    }
                 }
             }
         }
+        if !subs.is_empty() {
+            let _ = writeln!(s, "item --gap FOLDERS");
+            for sub in subs {
+                let name = sub.rsplit('/').next().unwrap_or(sub);
+                let _ = writeln!(s, "item {} {}/", folder_label(sub).unwrap(), text(name));
+            }
+        }
         let _ = writeln!(s, "item --gap");
-        let _ = writeln!(s, "item local Boot from local disk");
-        let _ = writeln!(s, "item shell iPXE shell");
+        let _ = writeln!(s, "item --key d local Boot from disk  (D)");
+        let _ = writeln!(s, "item --key s shell iPXE shell  (S)");
+        let _ = writeln!(s, "item --gap");
+        let hint = if folder.is_empty() && m.timeout_secs > 0 {
+            format!(
+                "Starts the highlighted entry in {} s.  Up/Down and Enter to choose.",
+                m.timeout_secs
+            )
+        } else {
+            "Up/Down and Enter to choose.".to_string()
+        };
+        let _ = writeln!(s, "item --gap {hint}");
         let default = if folder.is_empty() {
             default_label.as_str()
         } else {
@@ -188,7 +317,16 @@ pub fn render(m: &MenuInput) -> String {
         let _ = writeln!(s, "goto ${{target}}");
     }
     for (i, it) in m.items.iter().enumerate() {
-        if it.state.is_err() {
+        if let Err(why) = &it.state {
+            let _ = writeln!(s, ":no{i}");
+            let _ = writeln!(
+                s,
+                "echo {} can't start on this machine: {}.",
+                text(&friendly_name(it.image.name())),
+                text(why)
+            );
+            let _ = writeln!(s, "prompt --timeout 8000 Press any key to return to the menu ||");
+            let _ = writeln!(s, "goto top");
             continue;
         }
         let img = &it.image;
@@ -267,6 +405,17 @@ pub fn render(m: &MenuInput) -> String {
     s
 }
 
+/// `s` cut to `n` characters with "..." if longer.
+fn clip(s: &str, n: usize) -> String {
+    if s.chars().count() > n {
+        let mut t: String = s.chars().take(n.saturating_sub(3)).collect();
+        t.push_str("...");
+        t
+    } else {
+        s.to_string()
+    }
+}
+
 fn parent_of(f: &str) -> &str {
     f.rsplit_once('/').map_or("", |(p, _)| p)
 }
@@ -302,6 +451,11 @@ mod tests {
             },
             state: Ok("Linux".into()),
             windows: rel.starts_with("win"),
+            section: if rel.starts_with("win") {
+                Section::Windows
+            } else {
+                Section::Linux
+            },
         };
         vec![
             ok("Linux/Ubuntu/ubuntu 26.04.iso", 6_500_000_000),
@@ -314,6 +468,7 @@ mod tests {
                 },
                 state: Err("ARM64 only".into()),
                 windows: false,
+                section: Section::Linux,
             },
         ]
     }
@@ -331,15 +486,20 @@ mod tests {
             unattend: false,
         });
         assert!(s.starts_with("#!ipxe\n"));
-        assert!(s.contains(":top\nmenu bootyard (UEFI x64)\n"));
+        assert!(s.contains(":top\nmenu bootyard  -  10.99.0.1  -  UEFI x64\n"));
         assert!(s.contains("item dir0 Linux/"));
         assert!(s.contains("item dir1 Ubuntu/"));
+        // Dark theme, sections, hotkey for the disk.
+        assert!(s.contains("cpair --foreground 0 --background 6 2 ||\n"));
+        assert!(s.contains("item --gap WINDOWS\n") && s.contains("item --gap FOLDERS\n"));
+        assert!(s.contains("item --key d local Boot from disk  (D)"));
+        assert!(s.contains("item --gap Starts the highlighted entry in 5 s."));
         assert!(s.contains("choose --default iso1 --timeout 5000 target"));
         assert!(s.contains(
             "sanboot --no-describe http://10.99.0.1/iso/Linux/Ubuntu/ubuntu%2026.04.iso"
         ));
         // `$` never reaches the script as text, only percent-encoded.
-        assert!(s.contains("item iso2 win_11.iso"));
+        assert!(s.contains("item iso2 Win_11 (5.1 GB)"), "{s}");
         // Windows images boot through wimboot.
         assert!(s.contains("imgfree\necho Starting Windows Setup from win_11.iso: loading Windows PE"));
         assert!(s.contains("...\nkernel http://10.99.0.1/loader/x64/wimboot"));
@@ -354,8 +514,8 @@ mod tests {
         assert!(s.contains("initrd --name bootyard.ini http://10.99.0.1/win/bootyard.ini/win%2411.iso?mac=bc-24-11-1f-be-79 bootyard.ini "));
         assert!(s.contains(":local\n") && s.contains("\nexit\n"));
         // Images that can't boot here are shown, not selectable.
-        assert!(s.contains("item --gap   arm.iso  [ARM64 only]"));
-        assert!(!s.contains(":iso3\n"));
+        assert!(s.contains("item no3 Arm [ARM64 only]"));
+        assert!(!s.contains(":iso3\n") && s.contains(":no3\necho Arm can't start on this machine: ARM64 only."));
         // No graphics mode changes.
         assert!(!s.contains("console"));
         // Every goto/choose target exists.
@@ -374,6 +534,25 @@ mod tests {
     }
 
     #[test]
+    fn friendly_names() {
+        for (file, want) in [
+            ("en-us_windows_11_iot_enterprise_ltsc_2024_x64_dvd_f6b14814.iso", "Windows 11 IoT Enterprise LTSC 2024"),
+            ("kali-linux-2026.1-installer-amd64.iso", "Kali Linux 2026.1 Installer"),
+            ("linuxmint-22.2-cinnamon-64bit.iso", "Linux Mint 22.2 Cinnamon"),
+            ("manjaro-cinnamon-25.0.3-250609-linux612.iso", "Manjaro Cinnamon 25.0.3"),
+            ("systemrescue-13.03-remote.iso", "SystemRescue 13.03 Remote"),
+            ("ubuntu-26.04-desktop-amd64.iso", "Ubuntu 26.04 Desktop"),
+            ("x64.iso", "x64"),
+        ] {
+            assert_eq!(friendly_name(file), want, "{file}");
+        }
+        assert_eq!(Section::for_linux("systemrescue-13.03.iso"), Section::Tools);
+        assert_eq!(Section::for_linux("ubuntu.iso"), Section::Linux);
+        assert_eq!(clip("abcdef", 5), "ab...");
+        assert_eq!(clip("ab", 4), "ab");
+    }
+
+    #[test]
     fn names_cannot_inject_ipxe_commands() {
         for evil in [
             "x ; goto iso3 ;.iso",
@@ -389,6 +568,7 @@ mod tests {
                 },
                 state: Ok("Linux".into()),
                 windows: false,
+                section: Section::Linux,
             }];
             let s = render(&MenuInput {
                 base: "http://10.99.0.1",

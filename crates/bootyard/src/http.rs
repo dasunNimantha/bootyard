@@ -110,10 +110,19 @@ async fn boot_script(
                 &it.status,
                 Status::Ready(r) if r.analysis.kind == crate::iso::Kind::Windows
             );
+            let section = match &it.status {
+                Status::Ready(r) => match r.analysis.kind {
+                    crate::iso::Kind::Windows => menu::Section::Windows,
+                    crate::iso::Kind::Linux => menu::Section::for_linux(it.image.name()),
+                    crate::iso::Kind::Other => menu::Section::Other,
+                },
+                _ => menu::Section::Other,
+            };
             MenuItem {
                 image: it.image,
                 state,
                 windows,
+                section,
             }
         })
         .collect();
