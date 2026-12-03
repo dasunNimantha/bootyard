@@ -10,7 +10,9 @@
 FROM scratch
 ARG BIN=bootyard
 COPY ${BIN} /usr/local/bin/bootyard
-USER 65532:65532
+# Runs as root inside the container, but with every capability dropped except
+# NET_BIND_SERVICE (see the run line above): a non-root user could not use it
+# without file capabilities on the binary.
 VOLUME ["/var/lib/bootyard"]
 ENTRYPOINT ["/usr/local/bin/bootyard"]
 CMD ["serve"]
