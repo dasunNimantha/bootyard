@@ -109,7 +109,7 @@ fn reset_admin(path: PathBuf) -> Result<(), String> {
     let token = bootyard::web::setup_token_path(&cfg.state_dir);
     let _ = std::fs::remove_file(&token);
     println!(
-        "Admin account removed (machines and events are kept). Restart bootyard; the new setup token will be in {} and in the log.",
+        "Admin account removed (machines and events are kept). Restart bootyard; the new setup token will be in {}.",
         token.display()
     );
     Ok(())
@@ -161,9 +161,22 @@ fn serve(path: PathBuf) -> Result<(), String> {
             .map_err(|e| format!("SMB password: {e}"))?;
         let smb_dir = shared.cfg.iso_dir.clone();
         let smb_port = shared.cfg.windows.smb_port;
-        let smb_task = async move { bootyard::smb::serve(&smb_dir, smb_port, &smb_password).await };
+        // SMB (Windows) and the admin UI are not needed to boot Linux images:
+        // if they fail (a port already taken), log it and keep booting.
+        let smb_task = async move {
+            if let Err(e) = bootyard::smb::serve(&smb_dir, smb_port, &smb_password).await {
+                tracing::error!("SMB share stopped, Windows images can't start Setup: {e}");
+            }
+            std::future::pending::<()>().await
+        };
 
-        let ui_task = bootyard::web::serve(shared.clone(), store);
+        let ui = bootyard::web::serve(shared.clone(), store);
+        let ui_task = async move {
+            if let Err(e) = ui.await {
+                tracing::error!("admin UI stopped (booting continues): {e}");
+            }
+            std::future::pending::<()>().await
+        };
 
         let dhcp_task = dhcp::run(shared.clone());
         tokio::select! {
@@ -171,8 +184,8 @@ fn serve(path: PathBuf) -> Result<(), String> {
             r = tftp_task => r.map_err(|e| format!("TFTP: {e}")),
             r = http_task => r.map_err(|e| format!("HTTP: {e}")),
             r = nbd_task => r.map_err(|e| format!("NBD: {e}")),
-            r = smb_task => r.map_err(|e| format!("SMB: {e}")),
-            r = ui_task => r.map_err(|e| format!("admin UI: {e}")),
+            _ = smb_task => Ok(()),
+            _ = ui_task => Ok(()),
             _ = tokio::signal::ctrl_c() => { tracing::info!("stopping"); Ok(()) }
         }
     })

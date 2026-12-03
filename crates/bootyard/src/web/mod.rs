@@ -397,10 +397,11 @@ pub async fn serve(boot: Arc<crate::state::Shared>, store: Arc<Store>) -> Result
     let state = AppState::new(boot.clone(), store.clone());
     if store.admin_count().map_err(|e| e.to_string())? == 0 {
         ensure_setup_token(&state).map_err(|e| format!("setup token: {e}"))?;
-        let token = std::fs::read_to_string(state.setup_token_path()).unwrap_or_default();
+        // The token itself stays out of the log (anyone reading the journal
+        // could claim the admin account); only root and bootyard can read
+        // the file.
         tracing::warn!(
-            "no admin account yet: open the admin UI and enter the setup token {} (also in {})",
-            token.trim(),
+            "no admin account yet: open the admin UI and enter the setup token from {}",
             state.setup_token_path().display()
         );
     }
