@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Sign in · bootyard{% endblock %}
+{% block body %}
+<main class="auth">
+  <div class="card auth-card">
+    <div class="brand"><span class="mark"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#logo"></use></svg></span>bootyard</div>
+    <p class="lead">Sign in to manage network boot</p>
+    {% if let Some(e) = error %}<div class="callout bad mb" role="alert"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>{{ e }}</span></div>{% endif %}
+    <form method="post" action="/login">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="u">Username</label><input id="u" name="username" value="{{ username }}" required autocomplete="username" autofocus></div>
+      <div class="field"><label for="p">Password</label><input id="p" type="password" name="password" required autocomplete="current-password"></div>
+      <button type="submit" class="btn primary">Sign in</button>
+    </form>
+  </div>
+</main>
+{% endblock %}

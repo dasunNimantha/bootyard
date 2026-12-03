@@ -1,0 +1,23 @@
+{% extends "app.html" %}
+{% block content %}
+<div class="page-head"><div><h1>Images</h1><p class="sub">ISO files in <code>{{ iso_dir }}</code>. Add or remove files there; the list follows within seconds.</p></div></div>
+<div class="card">
+  {% if rows.is_empty() %}
+  <div class="empty"><div class="ico"><svg class="i lg" aria-hidden="true"><use href="/assets/icons.svg#disc"></use></svg></div><h3>No images yet</h3><p>Copy ISO files into <code>{{ iso_dir }}</code> (sub-folders become sub-menus).</p></div>
+  {% else %}
+  <div class="toolbar"><label class="search"><span class="sr-only">Search</span><svg class="i sm" aria-hidden="true"><use href="/assets/icons.svg#search"></use></svg><input type="search" placeholder="Filter…  ( / )" data-filter="#images-table" data-filter-empty="#images-none" autocomplete="off"></label></div>
+  <div class="table-wrap"><table id="images-table" class="stack">
+    <thead><tr><th>Image</th><th class="right">Size</th><th>Kind</th><th>Firmware</th><th>Secure Boot</th><th>Status</th></tr></thead>
+    <tbody>{% for r in rows %}<tr>
+      <td><span class="share-name">{{ r.name }}</span>{% if !r.folder.is_empty() %}<div class="path">{{ r.folder }}/</div>{% endif %}</td>
+      <td class="right nowrap small">{{ r.size }}</td>
+      <td class="small">{{ r.kind }}</td>
+      <td class="small">{{ r.firmware }}</td>
+      <td>{% if r.sb_ok %}<span class="badge ok">ok</span>{% else if !r.secure_boot.is_empty() %}<span class="badge warn">{{ r.secure_boot }}</span>{% endif %}</td>
+      <td>{% if r.status == "ready" %}<span class="badge ok">ready</span>{% else if r.status == "copying" %}<span class="badge warn">still copying</span>{% else %}<span class="badge bad">not usable</span><div class="small muted">{{ r.reason }}</div>{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <p id="images-none" class="card-pad muted" hidden>No images match.</p>
+  {% endif %}
+</div>
+{% endblock %}

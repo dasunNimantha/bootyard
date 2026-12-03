@@ -1,0 +1,6 @@
+{% if events.is_empty() %}<p class="card-pad muted small">No boots yet. Start a machine from the network and its progress shows up here.</p>{% else %}
+<div class="table-wrap"><table class="stack">
+  <thead><tr><th>When</th><th>Machine</th><th>Step</th><th>Detail</th></tr></thead>
+  <tbody>{% for e in events %}<tr><td class="small nowrap" title="{{ e.at }}">{{ e.ago }}</td><td>{% if let Some(m) = e.mac %}<a class="share-name" href="/machines/{{ m }}">{{ e.who }}</a>{% else %}<span class="mono small">{{ e.who }}</span>{% endif %}</td><td><span class="badge {{ e.tone }}" title="{{ e.stage }}">{{ e.label }}</span></td><td class="mono small muted">{{ e.detail }}</td></tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}

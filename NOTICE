@@ -23,6 +23,11 @@ exact versions and sha256 digests are pinned in assets/manifest.toml.
   pinned source by ci/build-busybox.sh and included in the Linux initrd
   hook. Source: https://busybox.net/downloads/busybox-1.38.0.tar.bz2
 
+The admin web UI embeds htmx 2.0.4 (https://htmx.org), Copyright (c)
+Big Sky Software, BSD Zero Clause License (0BSD), unmodified in
+crates/bootyard/static/htmx.min.js. Its other assets (styles, icons, scripts)
+come from the author's stashd project (MIT).
+
 The hook scripts in hooks/ are bootyard's own. Distribution-specific hooks
 adapted from Ventoy (https://github.com/ventoy/Ventoy, Copyright (C)
 longpanda <admin@ventoy.net>, GPL-3.0-or-later) will be marked as such in

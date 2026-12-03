@@ -1,0 +1,23 @@
+{% extends "app.html" %}
+{% block content %}
+<div class="page-head"><div><h1>Boot events</h1><p class="sub">{{ total }} event{% if total != 1 %}s{% endif %}, newest first</p></div></div>
+<div class="card">
+  <form method="get" action="/events" class="toolbar">
+    <select name="client" aria-label="Machine">{% for c in clients %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
+    <button class="btn" type="submit">Show</button>
+  </form>
+  {% if events.is_empty() %}<p class="card-pad muted small">No events.</p>{% else %}
+  <div class="table-wrap"><table class="stack">
+    <thead><tr><th>When</th><th>Machine</th><th>Step</th><th>Detail</th></tr></thead>
+    <tbody>{% for e in events %}<tr><td class="small nowrap" title="{{ e.ago }}">{{ e.at }}</td><td>{% if let Some(m) = e.mac %}<a class="share-name" href="/machines/{{ m }}">{{ e.who }}</a>{% else %}<span class="mono small">{{ e.who }}</span>{% endif %}</td><td><span class="badge {{ e.tone }}" title="{{ e.stage }}">{{ e.label }}</span></td><td class="mono small muted">{{ e.detail }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if pages > 1 %}
+  <nav class="pager card-pad" aria-label="Pages">
+    {% if page > 1 %}<a class="btn ghost" href="/events?client={{ client_enc }}&amp;page={{ page - 1 }}">Newer</a>{% endif %}
+    <span class="small muted">Page {{ page }} of {{ pages }}</span>
+    {% if page < pages %}<a class="btn ghost" href="/events?client={{ client_enc }}&amp;page={{ page + 1 }}">Older</a>{% endif %}
+  </nav>
+  {% endif %}
+</div>
+{% endblock %}

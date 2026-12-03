@@ -1,0 +1,617 @@
+//! Pages about booting: dashboard with live boots, images, machines and the
+//! event history.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use axum::Extension;
+use axum::body::Bytes;
+use axum::extract::{Path, Query, State};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+
+use super::views::{
+    self, Choice, DashboardPage, EventView, EventsPage, ImageRow, ImagesPage, Layout, LiveFragment,
+    MachinePage, MachineRow, MachinesPage,
+};
+use super::{Authed, ClientIp, Flash, Shared, field, form_pairs, go, server_error};
+use crate::library::{Item, Status};
+use crate::state::{mac_str, parse_mac};
+use crate::store::{EventRow, Machine};
+
+const LIVE_EVENTS: i64 = 20;
+const PAGE_EVENTS: i64 = 50;
+const MAX_NAME: usize = 64;
+const MAX_NOTE: usize = 500;
+
+async fn library_items(st: &Shared) -> Vec<Item> {
+    let lib = st.boot.library.clone();
+    tokio::task::spawn_blocking(move || lib.items())
+        .await
+        .unwrap_or_default()
+}
+
+/// Names to show for clients: a machine's name, else its host name.
+fn names(machines: &[Machine]) -> HashMap<String, String> {
+    machines
+        .iter()
+        .filter_map(|m| {
+            let n = if !m.name.is_empty() {
+                m.name.clone()
+            } else {
+                m.hostname.clone().unwrap_or_default()
+            };
+            (!n.is_empty()).then(|| (m.mac.clone(), n))
+        })
+        .collect()
+}
+
+fn event_views(
+    rows: Vec<EventRow>,
+    names: &HashMap<String, String>,
+    known: &dyn Fn(&str) -> bool,
+) -> Vec<EventView> {
+    let now = crate::store::now();
+    rows.into_iter()
+        .map(|e| {
+            let (label, tone) = views::stage_label(&e.stage, &e.detail);
+            EventView {
+                at: views::fmt_time(e.at),
+                ago: views::ago(e.at, now),
+                who: names.get(&e.client).cloned().unwrap_or(e.client.clone()),
+                mac: known(&e.client).then(|| e.client.clone()),
+                label,
+                tone,
+                stage: e.stage,
+                detail: e.detail,
+            }
+        })
+        .collect()
+}
+
+fn recent_events(
+    st: &Shared,
+    client: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<EventView>, crate::store::StoreError> {
+    let machines = st.store.machines()?;
+    let names = names(&machines);
+    let macs: std::collections::HashSet<String> = machines.into_iter().map(|m| m.mac).collect();
+    let rows = st.store.events(client, limit, offset)?;
+    Ok(event_views(rows, &names, &|c| macs.contains(c)))
+}
+
+fn default_label(d: &str) -> String {
+    if d == "local" {
+        "boot from disk".into()
+    } else {
+        d.to_string()
+    }
+}
+
+pub async fn dashboard(State(st): State<Shared>, Extension(sess): Extension<Authed>) -> Response {
+    let items = library_items(&st).await;
+    let count = |f: fn(&Status) -> bool| items.iter().filter(|i| f(&i.status)).count();
+    let since = crate::store::now() - 86_400;
+    let (events, today, total) = match (
+        recent_events(&st, None, LIVE_EVENTS, 0),
+        st.store.machines_seen_since(since),
+        st.store.machines(),
+    ) {
+        (Ok(e), Ok(t), Ok(m)) => (e, t, m.len()),
+        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return server_error(e),
+    };
+    views::render(&DashboardPage {
+        l: Layout::new(&st, &sess, "dashboard"),
+        ready: count(|s| matches!(s, Status::Ready(_))),
+        copying: count(|s| matches!(s, Status::Copying)),
+        failed: count(|s| matches!(s, Status::Failed(_))),
+        machines_today: today,
+        machines_total: total,
+        default_image: default_label(&st.boot.cfg.menu.default),
+        events,
+    })
+}
+
+/// The live boots panel (polled by the dashboard every 2 s).
+pub async fn live(State(st): State<Shared>) -> Response {
+    match recent_events(&st, None, LIVE_EVENTS, 0) {
+        Ok(events) => views::render(&LiveFragment { events }),
+        Err(e) => server_error(e),
+    }
+}
+
+fn image_row(it: Item) -> ImageRow {
+    let mut row = ImageRow {
+        name: it.image.name().to_string(),
+        folder: it.image.folder().to_string(),
+        size: views::fmt_size(it.image.size),
+        kind: String::new(),
+        firmware: String::new(),
+        secure_boot: String::new(),
+        sb_ok: false,
+        status: "ready",
+        reason: String::new(),
+    };
+    match &it.status {
+        Status::Ready(r) => {
+            let a = &r.analysis;
+            row.kind = match (a.kind, a.family) {
+                (crate::iso::Kind::Windows, _) => "Windows".into(),
+                (crate::iso::Kind::Linux, Some(f)) if f != crate::iso::Family::Unknown => {
+                    format!("Linux ({})", family_name(f))
+                }
+                (crate::iso::Kind::Linux, _) => "Linux".into(),
+                (crate::iso::Kind::Other, _) => "other".into(),
+            };
+            let mut fw: Vec<String> = Vec::new();
+            if a.bios {
+                fw.push("BIOS".into());
+            }
+            fw.extend(a.efi.iter().map(|x| x.to_string()));
+            row.firmware = if fw.is_empty() {
+                "none found".into()
+            } else {
+                fw.join(", ")
+            };
+            if !a.efi.is_empty() {
+                if a.efi_unsigned.is_empty() {
+                    row.secure_boot = "ok".into();
+                    row.sb_ok = true;
+                } else {
+                    let u: Vec<String> = a.efi_unsigned.iter().map(|x| x.to_string()).collect();
+                    row.secure_boot = format!("unsigned ({})", u.join(", "));
+                }
+            }
+        }
+        Status::Copying => row.status = "copying",
+        Status::Failed(e) => {
+            row.status = "failed";
+            row.reason = e.clone();
+        }
+    }
+    row
+}
+
+fn family_name(f: crate::iso::Family) -> &'static str {
+    use crate::iso::Family::*;
+    match f {
+        Casper => "Ubuntu/casper",
+        DebianLive => "Debian live",
+        DebianInstaller => "Debian installer",
+        Archiso => "archiso",
+        Dracut => "dracut",
+        Unknown => "unknown",
+    }
+}
+
+pub async fn images(State(st): State<Shared>, Extension(sess): Extension<Authed>) -> Response {
+    let rows = library_items(&st)
+        .await
+        .into_iter()
+        .map(image_row)
+        .collect();
+    views::render(&ImagesPage {
+        l: Layout::new(&st, &sess, "images"),
+        rows,
+        iso_dir: st.boot.cfg.iso_dir.display().to_string(),
+    })
+}
+
+fn opt(s: &Option<String>) -> String {
+    s.clone().unwrap_or_else(|| "—".into())
+}
+
+pub async fn machines(State(st): State<Shared>, Extension(sess): Extension<Authed>) -> Response {
+    let ms = match st.store.machines() {
+        Ok(m) => m,
+        Err(e) => return server_error(e),
+    };
+    let now = crate::store::now();
+    let rows = ms
+        .into_iter()
+        .map(|m| MachineRow {
+            name: m.name.clone(),
+            hostname: m.hostname.clone().unwrap_or_default(),
+            arch: opt(&m.arch),
+            ip: opt(&m.last_ip),
+            last_seen: views::ago(m.last_seen, now),
+            last_stage: views::stage_label(&m.last_stage, "").0,
+            default_image: m
+                .default_image
+                .as_deref()
+                .map(default_label)
+                .unwrap_or_default(),
+            mac: m.mac,
+        })
+        .collect();
+    views::render(&MachinesPage {
+        l: Layout::new(&st, &sess, "machines"),
+        rows,
+        global_default: default_label(&st.boot.cfg.menu.default),
+    })
+}
+
+/// The canonical MAC from a path segment (either separator).
+fn mac_param(s: &str) -> Option<String> {
+    parse_mac(s).map(|m| mac_str(&m))
+}
+
+/// `<state_dir>/next/<mac-with-dashes>`: the one-shot next boot that
+/// `http::boot_script` reads (and removes).
+fn next_file(st: &Shared, mac: &str) -> PathBuf {
+    st.boot
+        .cfg
+        .state_dir
+        .join("next")
+        .join(mac.replace(':', "-"))
+}
+
+fn not_found() -> Response {
+    (StatusCode::NOT_FOUND, "No such machine.").into_response()
+}
+
+async fn machine_view(st: &Shared, sess: &Authed, mac: &str, error: Option<String>) -> Response {
+    let m = match st.store.machine(mac) {
+        Ok(Some(m)) => m,
+        Ok(None) => return not_found(),
+        Err(e) => return server_error(e),
+    };
+    let events = match recent_events(st, Some(mac), 30, 0) {
+        Ok(e) => e,
+        Err(e) => return server_error(e),
+    };
+    let items = library_items(st).await;
+    let label = |it: &Item| match &it.status {
+        Status::Ready(_) => it.image.rel.clone(),
+        Status::Copying => format!("{} (still copying)", it.image.rel),
+        Status::Failed(_) => format!("{} (not usable)", it.image.rel),
+    };
+    let cur = m.default_image.clone().unwrap_or_default();
+    let mut defaults = vec![
+        Choice {
+            value: String::new(),
+            label: format!(
+                "Global default ({})",
+                default_label(&st.boot.cfg.menu.default)
+            ),
+            selected: cur.is_empty(),
+        },
+        Choice {
+            value: "local".into(),
+            label: "Boot from disk".into(),
+            selected: cur == "local",
+        },
+    ];
+    let mut found = cur.is_empty() || cur == "local";
+    for it in &items {
+        let sel = it.image.rel == cur;
+        found |= sel;
+        defaults.push(Choice {
+            value: it.image.rel.clone(),
+            label: label(it),
+            selected: sel,
+        });
+    }
+    if !found {
+        defaults.push(Choice {
+            value: cur.clone(),
+            label: format!("{cur} (missing)"),
+            selected: true,
+        });
+    }
+    let mut images = vec![Choice {
+        value: "local".into(),
+        label: "Boot from disk".into(),
+        selected: false,
+    }];
+    images.extend(items.iter().map(|it| Choice {
+        value: it.image.rel.clone(),
+        label: label(it),
+        selected: false,
+    }));
+    let next_boot = std::fs::read_to_string(next_file(st, mac))
+        .ok()
+        .map(|t| default_label(t.trim()));
+    let status = if error.is_some() {
+        StatusCode::UNPROCESSABLE_ENTITY
+    } else {
+        StatusCode::OK
+    };
+    views::render_status(
+        status,
+        &MachinePage {
+            l: Layout::new(st, sess, "machines"),
+            name: m.name.clone(),
+            note: m.note.clone(),
+            hostname: opt(&m.hostname),
+            arch: opt(&m.arch),
+            ip: opt(&m.last_ip),
+            first_seen: views::fmt_time(m.first_seen),
+            last_seen: views::fmt_time(m.last_seen),
+            global_default: default_label(&st.boot.cfg.menu.default),
+            defaults,
+            images,
+            next_boot,
+            events,
+            error,
+            mac: m.mac,
+        },
+    )
+}
+
+pub async fn machine(
+    State(st): State<Shared>,
+    Extension(sess): Extension<Authed>,
+    Path(mac): Path<String>,
+) -> Response {
+    let Some(mac) = mac_param(&mac) else {
+        return not_found();
+    };
+    machine_view(&st, &sess, &mac, None).await
+}
+
+fn clean_text(s: &str, max: usize) -> Option<String> {
+    let s = s.trim();
+    (s.chars().count() <= max && !s.chars().any(|c| c.is_control() && c != '\n' && c != '\r'))
+        .then(|| s.to_string())
+}
+
+pub async fn machine_info(
+    State(st): State<Shared>,
+    Extension(sess): Extension<Authed>,
+    Extension(ClientIp(ip)): Extension<ClientIp>,
+    headers: HeaderMap,
+    Path(mac): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Some(mac) = mac_param(&mac) else {
+        return not_found();
+    };
+    let p = form_pairs(&body);
+    let name = clean_text(field(&p, "name"), MAX_NAME).filter(|n| !n.contains('\n'));
+    let note = clean_text(field(&p, "note"), MAX_NOTE);
+    let (Some(name), Some(note)) = (name, note) else {
+        return machine_view(
+            &st,
+            &sess,
+            &mac,
+            Some(format!(
+                "Name: up to {MAX_NAME} characters on one line; note: up to {MAX_NOTE}."
+            )),
+        )
+        .await;
+    };
+    match st.store.set_machine_info(&mac, &name, &note) {
+        Ok(()) => {}
+        Err(crate::store::StoreError::NotFound) => return not_found(),
+        Err(e) => return server_error(e),
+    }
+    st.audit(
+        &sess.actor(),
+        "machine renamed",
+        &format!("{mac} {name:?}"),
+        ip,
+    );
+    st.set_flash(&sess, Flash::ok("Saved."));
+    go(&headers, &format!("/machines/{mac}"))
+}
+
+/// Whether `image` is in the library now ("local" means the disk).
+async fn image_exists(st: &Shared, image: &str) -> bool {
+    if image == "local" {
+        return true;
+    }
+    let root = st.boot.cfg.iso_dir.clone();
+    let image = image.to_string();
+    tokio::task::spawn_blocking(move || {
+        let images = crate::catalog::scan(&root);
+        crate::catalog::find(&images, &image).is_some()
+    })
+    .await
+    .unwrap_or(false)
+}
+
+pub async fn machine_default(
+    State(st): State<Shared>,
+    Extension(sess): Extension<Authed>,
+    Extension(ClientIp(ip)): Extension<ClientIp>,
+    headers: HeaderMap,
+    Path(mac): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Some(mac) = mac_param(&mac) else {
+        return not_found();
+    };
+    let p = form_pairs(&body);
+    let image = field(&p, "image");
+    let image = (!image.is_empty()).then_some(image);
+    if let Some(i) = image
+        && !image_exists(&st, i).await
+    {
+        return machine_view(
+            &st,
+            &sess,
+            &mac,
+            Some("That image isn't in the library.".into()),
+        )
+        .await;
+    }
+    match st.store.set_machine_default(&mac, image) {
+        Ok(()) => {}
+        Err(crate::store::StoreError::NotFound) => return not_found(),
+        Err(e) => return server_error(e),
+    }
+    let what = image.unwrap_or("(global default)");
+    st.audit(
+        &sess.actor(),
+        "default image set",
+        &format!("{mac} {what}"),
+        ip,
+    );
+    st.set_flash(
+        &sess,
+        Flash::ok(format!("Default image: {}", default_label(what))),
+    );
+    go(&headers, &format!("/machines/{mac}"))
+}
+
+/// Writes the file atomically, so the boot service never reads half of it.
+fn write_next(path: &std::path::Path, image: &str) -> std::io::Result<()> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let tmp = path.with_extension("tmp");
+    std::fs::write(&tmp, format!("{image}\n"))?;
+    std::fs::rename(&tmp, path)
+}
+
+pub async fn boot_once(
+    State(st): State<Shared>,
+    Extension(sess): Extension<Authed>,
+    Extension(ClientIp(ip)): Extension<ClientIp>,
+    headers: HeaderMap,
+    Path(mac): Path<String>,
+    body: Bytes,
+) -> Response {
+    let Some(mac) = mac_param(&mac) else {
+        return not_found();
+    };
+    match st.store.machine(&mac) {
+        Ok(Some(_)) => {}
+        Ok(None) => return not_found(),
+        Err(e) => return server_error(e),
+    }
+    let p = form_pairs(&body);
+    let image = field(&p, "image");
+    // Only names the library lists are accepted, so nothing like `../`
+    // can get into the file.
+    if image.is_empty() || !image_exists(&st, image).await {
+        return machine_view(
+            &st,
+            &sess,
+            &mac,
+            Some("That image isn't in the library.".into()),
+        )
+        .await;
+    }
+    if let Err(e) = write_next(&next_file(&st, &mac), image) {
+        return server_error(e);
+    }
+    st.audit(&sess.actor(), "boot once", &format!("{mac} {image}"), ip);
+    st.set_flash(
+        &sess,
+        Flash::ok(format!(
+            "Next boot: {} (once, then the default again).",
+            default_label(image)
+        )),
+    );
+    go(&headers, &format!("/machines/{mac}"))
+}
+
+pub async fn boot_once_cancel(
+    State(st): State<Shared>,
+    Extension(sess): Extension<Authed>,
+    Extension(ClientIp(ip)): Extension<ClientIp>,
+    headers: HeaderMap,
+    Path(mac): Path<String>,
+) -> Response {
+    let Some(mac) = mac_param(&mac) else {
+        return not_found();
+    };
+    match std::fs::remove_file(next_file(&st, &mac)) {
+        Ok(()) => {
+            st.audit(&sess.actor(), "boot once cancelled", &mac, ip);
+            st.set_flash(&sess, Flash::ok("The one-time boot choice is cancelled."));
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            st.set_flash(&sess, Flash::bad("It was already used or cancelled."));
+        }
+        Err(e) => return server_error(e),
+    }
+    go(&headers, &format!("/machines/{mac}"))
+}
+
+pub async fn forget(
+    State(st): State<Shared>,
+    Extension(sess): Extension<Authed>,
+    Extension(ClientIp(ip)): Extension<ClientIp>,
+    headers: HeaderMap,
+    Path(mac): Path<String>,
+) -> Response {
+    let Some(mac) = mac_param(&mac) else {
+        return not_found();
+    };
+    match st.store.delete_machine(&mac) {
+        Ok(true) => {}
+        Ok(false) => return not_found(),
+        Err(e) => return server_error(e),
+    }
+    let _ = std::fs::remove_file(next_file(&st, &mac));
+    st.audit(&sess.actor(), "machine forgotten", &mac, ip);
+    st.set_flash(&sess, Flash::ok(format!("Forgot {mac}.")));
+    go(&headers, "/machines")
+}
+
+#[derive(serde::Deserialize)]
+pub struct EventsQuery {
+    #[serde(default)]
+    client: String,
+    #[serde(default)]
+    page: Option<i64>,
+}
+
+pub async fn events(
+    State(st): State<Shared>,
+    Extension(sess): Extension<Authed>,
+    Query(q): Query<EventsQuery>,
+) -> Response {
+    let client: String = q.client.trim().chars().take(64).collect();
+    let client = mac_param(&client).unwrap_or(client);
+    let filter = (!client.is_empty()).then_some(client.as_str());
+    let total = match st.store.event_count(filter) {
+        Ok(n) => n,
+        Err(e) => return server_error(e),
+    };
+    let pages = ((total + PAGE_EVENTS - 1) / PAGE_EVENTS).max(1);
+    let page = q.page.unwrap_or(1).clamp(1, pages);
+    let events = match recent_events(&st, filter, PAGE_EVENTS, (page - 1) * PAGE_EVENTS) {
+        Ok(e) => e,
+        Err(e) => return server_error(e),
+    };
+    let machines = match st.store.machines() {
+        Ok(m) => m,
+        Err(e) => return server_error(e),
+    };
+    let names = names(&machines);
+    let mut clients = vec![Choice {
+        value: String::new(),
+        label: "All machines".into(),
+        selected: filter.is_none(),
+    }];
+    clients.extend(machines.iter().map(|m| Choice {
+        value: m.mac.clone(),
+        label: match names.get(&m.mac) {
+            Some(n) => format!("{n} ({})", m.mac),
+            None => m.mac.clone(),
+        },
+        selected: m.mac == client,
+    }));
+    if filter.is_some() && !clients.iter().any(|c| c.selected) {
+        clients.push(Choice {
+            value: client.clone(),
+            label: client.clone(),
+            selected: true,
+        });
+    }
+    views::render(&EventsPage {
+        l: Layout::new(&st, &sess, "events"),
+        events,
+        clients,
+        client_enc: views::urlenc(&client),
+        page,
+        pages,
+        total,
+    })
+}

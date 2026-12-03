@@ -1,0 +1,15 @@
+    </main>
+  </div>
+</div>
+<dialog id="modal" class="modal" aria-label="Dialog"><div id="modal-content"></div></dialog>
+<div class="toasts" aria-live="polite">
+{% if let Some(f) = l.flash %}
+  <div class="toast {% if f.ok %}ok{% else %}bad{% endif %}" role="status">
+    {% if f.ok %}<svg class="i lead" aria-hidden="true"><use href="/assets/icons.svg#check"></use></svg>{% else %}<svg class="i lead" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg>{% endif %}
+    <div class="body"><b>{{ f.text }}</b></div>
+    <button class="icon-btn" data-dismiss aria-label="Dismiss"><svg class="i sm" aria-hidden="true"><use href="/assets/icons.svg#x"></use></svg></button>
+  </div>
+{% endif %}
+</div>
+</body>
+</html>

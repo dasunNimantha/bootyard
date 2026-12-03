@@ -1,0 +1,29 @@
+{% extends "app.html" %}
+{% block content %}
+<div class="page-head"><div><h1>Settings</h1><p class="sub">Your admin account, the configuration in use and the audit log</p></div></div>
+{% if let Some(e) = error %}<div class="callout bad mb" role="alert"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>{{ e }}</span></div>{% endif %}
+<div class="grid two-col">
+  <div class="card card-pad form-grid">
+    <h2>Configuration</h2>
+    <dl class="kv small">{% for (k, v) in config %}<dt>{{ k }}</dt><dd class="mono">{{ v }}</dd>{% endfor %}</dl>
+    <p class="hint">Change these in <code>/etc/bootyard/config.toml</code> and restart bootyard.</p>
+  </div>
+  <form method="post" action="/settings/password" class="card card-pad form-grid">
+    <input type="hidden" name="csrf" value="{{ l.csrf }}">
+    <h2>Password</h2>
+    <div class="field"><label for="pw-c">Current password</label><input id="pw-c" type="password" name="current" required autocomplete="current-password"></div>
+    <div class="field"><label for="pw-n">New password</label><input id="pw-n" type="password" name="password" required minlength="12" autocomplete="new-password"></div>
+    <div class="field"><label for="pw-n2">Repeat new password</label><input id="pw-n2" type="password" name="password2" required minlength="12" autocomplete="new-password"><span class="hint">You'll be signed out everywhere.</span></div>
+    <div><button class="btn primary" type="submit">Change password</button></div>
+  </form>
+</div>
+<div class="card mt">
+  <div class="card-head"><h2>Audit log</h2></div>
+  {% if audit.is_empty() %}<p class="card-pad muted small">Nothing yet.</p>{% else %}
+  <div class="table-wrap"><table class="stack">
+    <thead><tr><th>When</th><th>Who</th><th>What</th><th>On</th><th>From</th></tr></thead>
+    <tbody>{% for r in audit %}<tr><td class="small nowrap">{{ r.at }}</td><td class="small">{{ r.actor }}</td><td>{{ r.action }}</td><td class="mono small">{{ r.target }}</td><td class="mono small muted">{{ r.ip }}</td></tr>{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -11,6 +11,7 @@ use tracing_subscriber::EnvFilter;
 
 use bootyard::config::{self, Config};
 use bootyard::state::Shared;
+use bootyard::store::Store;
 use bootyard::{boot, dhcp, http, net, tftp};
 
 #[derive(Parser)]
@@ -35,6 +36,12 @@ enum Cmd {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
     },
+    /// Remove the admin UI account (machines and events are kept); the
+    /// next start makes a new setup token.
+    ResetAdmin {
+        #[arg(long, default_value = config::DEFAULT_PATH)]
+        config: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
@@ -50,6 +57,7 @@ fn main() -> ExitCode {
     let r = match cli.cmd {
         Cmd::Serve { config } => serve(config),
         Cmd::Check { config } => check(config),
+        Cmd::ResetAdmin { config } => reset_admin(config),
     };
     match r {
         Ok(()) => ExitCode::SUCCESS,
@@ -84,17 +92,39 @@ fn check(path: PathBuf) -> Result<(), String> {
     Ok(())
 }
 
+fn open_store(cfg: &Config) -> Result<Arc<Store>, String> {
+    std::fs::create_dir_all(&cfg.state_dir)
+        .map_err(|e| format!("{}: {e}", cfg.state_dir.display()))?;
+    let path = cfg.state_dir.join("bootyard.db");
+    Store::open(&path)
+        .map(Arc::new)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn reset_admin(path: PathBuf) -> Result<(), String> {
+    let cfg = Config::load(&path)?;
+    let store = open_store(&cfg)?;
+    store.reset_admin().map_err(|e| e.to_string())?;
+    drop(store);
+    let token = bootyard::web::setup_token_path(&cfg.state_dir);
+    let _ = std::fs::remove_file(&token);
+    println!(
+        "Admin account removed (machines and events are kept). Restart bootyard; the new setup token will be in {} and in the log.",
+        token.display()
+    );
+    Ok(())
+}
+
 fn serve(path: PathBuf) -> Result<(), String> {
     let cfg = Config::load(&path)?;
     let iface = net::lookup_iface(&cfg.interface, cfg.address).map_err(|e| e.to_string())?;
-    std::fs::create_dir_all(&cfg.state_dir)
-        .map_err(|e| format!("{}: {e}", cfg.state_dir.display()))?;
+    let store = open_store(&cfg)?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| e.to_string())?;
     rt.block_on(async move {
-        let shared = Arc::new(Shared::new(cfg, iface));
+        let shared = Arc::new(Shared::new(cfg, iface).with_store(store.clone()));
         tracing::info!(
             "bootyard {} on {} ({}), DHCP {:?}, images in {}",
             env!("CARGO_PKG_VERSION"),
@@ -133,6 +163,8 @@ fn serve(path: PathBuf) -> Result<(), String> {
         let smb_port = shared.cfg.windows.smb_port;
         let smb_task = async move { bootyard::smb::serve(&smb_dir, smb_port, &smb_password).await };
 
+        let ui_task = bootyard::web::serve(shared.clone(), store);
+
         let dhcp_task = dhcp::run(shared.clone());
         tokio::select! {
             r = dhcp_task => r.map_err(|e| format!("DHCP: {e}")),
@@ -140,6 +172,7 @@ fn serve(path: PathBuf) -> Result<(), String> {
             r = http_task => r.map_err(|e| format!("HTTP: {e}")),
             r = nbd_task => r.map_err(|e| format!("NBD: {e}")),
             r = smb_task => r.map_err(|e| format!("SMB: {e}")),
+            r = ui_task => r.map_err(|e| format!("admin UI: {e}")),
             _ = tokio::signal::ctrl_c() => { tracing::info!("stopping"); Ok(()) }
         }
     })

@@ -21,4 +21,5 @@ pub mod state;
 pub mod store;
 pub mod tftp;
 pub mod viso;
+pub mod web;
 pub mod windows;

@@ -1,0 +1,14 @@
+{% extends "app.html" %}
+{% block content %}
+<div class="page-head"><div><h1>Dashboard</h1><p class="sub">Menu default: {{ default_image }}</p></div></div>
+<div class="grid stats">
+  <a class="card stat plain" href="/images"><div class="ico"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#disc"></use></svg></div><div><div class="num">{{ ready }}</div><div class="lbl">images ready</div>{% if copying > 0 || failed > 0 %}<div class="meta">{% if copying > 0 %}{{ copying }} still copying{% endif %}{% if copying > 0 && failed > 0 %} · {% endif %}{% if failed > 0 %}{{ failed }} not usable{% endif %}</div>{% endif %}</div></a>
+  {% if failed > 0 %}<a class="card stat plain" href="/images"><div class="ico red"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg></div><div><div class="num">{{ failed }}</div><div class="lbl">images not usable</div></div></a>{% endif %}
+  {% if copying > 0 %}<a class="card stat plain" href="/images"><div class="ico amber"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#clock"></use></svg></div><div><div class="num">{{ copying }}</div><div class="lbl">images still copying</div></div></a>{% endif %}
+  <a class="card stat plain" href="/machines"><div class="ico"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#monitor"></use></svg></div><div><div class="num">{{ machines_today }}</div><div class="lbl">machines seen today</div><div class="meta">{{ machines_total }} known</div></div></a>
+</div>
+<div class="card">
+  <div class="card-head"><h2><span class="live-dot" aria-hidden="true"></span> Live boots</h2><a class="small" href="/events">All events</a></div>
+  <div id="live" hx-get="/live" hx-trigger="every 2s" hx-swap="innerHTML">{% include "live.html" %}</div>
+</div>
+{% endblock %}

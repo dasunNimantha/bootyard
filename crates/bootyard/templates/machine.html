@@ -1,0 +1,55 @@
+{% extends "app.html" %}
+{% block content %}
+<div class="page-head"><div><h1>{% if name.is_empty() %}<span class="mono">{{ mac }}</span>{% else %}{{ name }}{% endif %}</h1><p class="sub"><span class="mono">{{ mac }}</span> · {{ arch }} · {{ ip }} · last seen {{ last_seen }}</p></div><a class="btn ghost" href="/machines">All machines</a></div>
+{% if let Some(e) = error %}<div class="callout bad mb" role="alert"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>{{ e }}</span></div>{% endif %}
+<div class="grid two-col">
+  <div class="grid start">
+    <div class="card card-pad form-grid">
+      <h2>Next boot</h2>
+      {% if let Some(n) = next_boot %}
+      <div class="callout info"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#clock"></use></svg><span>The next boot starts <b>{{ n }}</b> (once).</span></div>
+      <form method="post" action="/machines/{{ mac }}/boot-once/cancel"><input type="hidden" name="csrf" value="{{ l.csrf }}"><button class="btn" type="submit">Cancel</button></form>
+      {% endif %}
+      <form method="post" action="/machines/{{ mac }}/boot-once" class="inline">
+        <input type="hidden" name="csrf" value="{{ l.csrf }}">
+        <select name="image" aria-label="Image to boot once">{% for c in images %}<option value="{{ c.value }}">{{ c.label }}</option>{% endfor %}</select>
+        <button class="btn primary" type="submit">Boot once</button>
+      </form>
+      <span class="hint">The menu starts this image after one second on the machine's next network boot, then goes back to the default.</span>
+    </div>
+    <form method="post" action="/machines/{{ mac }}/default" class="card card-pad form-grid">
+      <input type="hidden" name="csrf" value="{{ l.csrf }}">
+      <h2>Default image</h2>
+      <div class="inline">
+        <select name="image" aria-label="Default image">{% for c in defaults %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
+        <button class="btn" type="submit">Save</button>
+      </div>
+      <span class="hint">What the menu starts when nobody picks an entry. The global default is {{ global_default }}.</span>
+    </form>
+    <div class="card">
+      <div class="card-head"><h2>Recent boot events</h2><a class="small" href="/events?client={{ mac }}">All</a></div>
+      {% if events.is_empty() %}<p class="card-pad muted small">None yet.</p>{% else %}
+      <div class="table-wrap"><table class="stack">
+        <thead><tr><th>When</th><th>Step</th><th>Detail</th></tr></thead>
+        <tbody>{% for e in events %}<tr><td class="small nowrap" title="{{ e.ago }}">{{ e.at }}</td><td><span class="badge {{ e.tone }}" title="{{ e.stage }}">{{ e.label }}</span></td><td class="mono small muted">{{ e.detail }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+      {% endif %}
+    </div>
+  </div>
+  <div class="grid start">
+    <form method="post" action="/machines/{{ mac }}/info" class="card card-pad form-grid">
+      <input type="hidden" name="csrf" value="{{ l.csrf }}">
+      <h2>Details</h2>
+      <div class="field"><label for="m-name">Name</label><input id="m-name" name="name" value="{{ name }}" maxlength="64" placeholder="e.g. lab desktop"></div>
+      <div class="field"><label for="m-note">Note</label><textarea id="m-note" name="note" maxlength="500" rows="3">{{ note }}</textarea></div>
+      <div><button class="btn" type="submit">Save</button></div>
+      <dl class="kv small"><dt>Host name</dt><dd>{{ hostname }}</dd><dt>First seen</dt><dd>{{ first_seen }}</dd><dt>Last seen</dt><dd>{{ last_seen }}</dd></dl>
+    </form>
+    <div class="card card-pad form-grid">
+      <h2>Forget</h2>
+      <p class="hint">Removes the name, note and default image. Its boot events stay in the history; the machine is listed again when it next boots.</p>
+      <form method="post" action="/machines/{{ mac }}/forget" hx-post="/machines/{{ mac }}/forget" hx-confirm="Forget {{ mac }}?"><input type="hidden" name="csrf" value="{{ l.csrf }}"><button class="btn danger" type="submit">Forget machine</button></form>
+    </div>
+  </div>
+</div>
+{% endblock %}

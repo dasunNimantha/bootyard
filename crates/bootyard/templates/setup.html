@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}Set up bootyard{% endblock %}
+{% block body %}
+<main class="auth">
+  <div class="card auth-card">
+    <div class="brand"><span class="mark"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#logo"></use></svg></span>bootyard</div>
+    <p class="lead">Welcome! Create the admin account.</p>
+    {% if let Some(e) = error %}<div class="callout bad mb" role="alert"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>{{ e }}</span></div>{% endif %}
+    <form method="post" action="/setup">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="field"><label for="t">Setup token</label><input id="t" name="token" required autocomplete="off" spellcheck="false" class="mono" autofocus>
+        <span class="hint">Printed in the bootyard log on first start, and stored in <code>{{ token_path }}</code> (readable by the bootyard user only).</span></div>
+      <div class="field"><label for="u">Username</label><input id="u" name="username" value="{{ username }}" required maxlength="64" autocomplete="username"></div>
+      <div class="field"><label for="p">Password</label><input id="p" type="password" name="password" required minlength="12" autocomplete="new-password"><span class="hint">At least 12 characters.</span></div>
+      <div class="field"><label for="p2">Repeat password</label><input id="p2" type="password" name="password2" required minlength="12" autocomplete="new-password"></div>
+      <button type="submit" class="btn primary">Create account</button>
+    </form>
+  </div>
+</main>
+{% endblock %}

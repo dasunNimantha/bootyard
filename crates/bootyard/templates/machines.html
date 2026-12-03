@@ -1,0 +1,23 @@
+{% extends "app.html" %}
+{% block content %}
+<div class="page-head"><div><h1>Machines</h1><p class="sub">Every machine that asked bootyard for a boot. Without its own default, a machine starts the global default ({{ global_default }}).</p></div></div>
+<div class="card">
+  {% if rows.is_empty() %}
+  <div class="empty"><div class="ico"><svg class="i lg" aria-hidden="true"><use href="/assets/icons.svg#monitor"></use></svg></div><h3>No machines yet</h3><p>Machines show up here after their first network boot.</p></div>
+  {% else %}
+  <div class="toolbar"><label class="search"><span class="sr-only">Search</span><svg class="i sm" aria-hidden="true"><use href="/assets/icons.svg#search"></use></svg><input type="search" placeholder="Filter…  ( / )" data-filter="#machines-table" data-filter-empty="#machines-none" autocomplete="off"></label></div>
+  <div class="table-wrap"><table id="machines-table" class="stack">
+    <thead><tr><th>Machine</th><th>Firmware</th><th>Address</th><th>Last seen</th><th>Last step</th><th>Default image</th></tr></thead>
+    <tbody>{% for m in rows %}<tr>
+      <td><a class="share-name" href="/machines/{{ m.mac }}">{% if m.name.is_empty() %}<span class="mono">{{ m.mac }}</span>{% else %}{{ m.name }}{% endif %}</a>{% if !m.name.is_empty() %}<div class="path">{{ m.mac }}</div>{% else if !m.hostname.is_empty() %}<div class="path">{{ m.hostname }}</div>{% endif %}</td>
+      <td class="small">{{ m.arch }}</td>
+      <td class="mono small">{{ m.ip }}</td>
+      <td class="small nowrap">{{ m.last_seen }}</td>
+      <td class="small">{{ m.last_stage }}</td>
+      <td class="small">{% if m.default_image.is_empty() %}<span class="muted">global</span>{% else %}{{ m.default_image }}{% endif %}</td>
+    </tr>{% endfor %}</tbody>
+  </table></div>
+  <p id="machines-none" class="card-pad muted" hidden>No machines match.</p>
+  {% endif %}
+</div>
+{% endblock %}

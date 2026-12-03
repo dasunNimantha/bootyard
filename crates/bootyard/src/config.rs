@@ -1,6 +1,6 @@
 //! `/etc/bootyard/config.toml`.
 
-use std::net::Ipv4Addr;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -30,6 +30,34 @@ pub struct Config {
     pub menu: Menu,
     #[serde(default)]
     pub windows: Windows,
+    #[serde(default)]
+    pub ui: Ui,
+}
+
+/// The admin web UI.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ui {
+    /// Address and port of the admin UI (HTTPS).
+    #[serde(default = "default_ui_listen")]
+    pub listen: SocketAddr,
+    /// Serve plain HTTP instead of HTTPS: only for tests, or behind a
+    /// reverse proxy that does TLS.
+    #[serde(default)]
+    pub insecure_http: bool,
+}
+
+impl Default for Ui {
+    fn default() -> Self {
+        Ui {
+            listen: default_ui_listen(),
+            insecure_http: false,
+        }
+    }
+}
+
+fn default_ui_listen() -> SocketAddr {
+    SocketAddr::from(([0, 0, 0, 0], 8443))
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -196,6 +224,15 @@ mod tests {
         assert_eq!(c.dhcp.mode, DhcpMode::Proxy);
         assert_eq!(c.http_port, 80);
         assert_eq!(c.menu.default, "local");
+        assert_eq!(c.ui.listen.to_string(), "0.0.0.0:8443");
+        assert!(!c.ui.insecure_http);
+        let c = Config::parse(
+            "interface = \"eth0\"\n[ui]\nlisten = \"127.0.0.1:9000\"\ninsecure_http = true",
+        )
+        .unwrap();
+        assert_eq!(c.ui.listen.port(), 9000);
+        assert!(c.ui.insecure_http);
+        assert!(Config::parse("interface = \"eth0\"\n[ui]\nport = 1").is_err());
     }
 
     #[test]

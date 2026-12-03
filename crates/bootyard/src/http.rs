@@ -370,7 +370,7 @@ fn range_headers(resp: &mut Response, status: StatusCode, start: u64, len: u64, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use axum::body::to_bytes;
 
