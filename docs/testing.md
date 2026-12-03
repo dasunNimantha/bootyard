@@ -106,3 +106,15 @@ Fixes found on the way:
 - appended archives must start 4-byte aligned (initrds are zero-padded to 512);
 - syslinux resolves relative paths against a working directory that `CONFIG` can move, so relative paths are tried against every parent folder;
 - QEMU's iPXE ROM is upgraded to the pinned iPXE first.
+
+### Slice 4: Windows (2026-12-03)
+
+Windows 11 IoT Enterprise LTSC 2024, UEFI + Secure Boot (VM 950, e1000e,
+vTPM, 64 GB SATA disk):
+- **Boot:** signed wimboot loads BCD, boot.sdi and boot.wim from the ISO's UDF extents. `yard-agent` (no console) maps bootyard's read-only SMB 3.1.1 share (signing required), attaches the ISO as a virtual DVD (D:) and runs Setup from it.
+- **Unattended install:** with `[windows] unattend = ...`, Setup ran with no questions (disk wiped, image index 1) and installed to the disk. After the reboot it reached Windows OOBE; the test answer file has no region settings.
+- **Quick re-PXE after a reset:** found a stale-connection problem (WinPE reuses its first source port). Fixed with SMB TCP keep-alive (10 s) plus a 5-minute agent retry; two boots back to back both reached Setup.
+- **Test VMs:** "Boot from local disk" (`exit`) needs the disk in the VM's firmware boot order (`qm set 950 --boot "order=net0;sata0"`), as on real PCs.
+
+Not yet tested: Windows on BIOS, the `bypass_win11` option, WinPE-based
+rescue ISOs (Hiren's etc.).
