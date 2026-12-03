@@ -472,3 +472,10 @@ a.stat.plain:hover { border-color: var(--border-strong); }
 .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--ok); margin-right: 6px; vertical-align: middle; animation: live-pulse 2s ease-in-out infinite; }
 @keyframes live-pulse { 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+
+/* ---------- dashboard server strip ---------- */
+.server-strip { display: flex; gap: 20px; align-items: center; flex-wrap: wrap; }
+.server-strip .svc { display: flex; gap: 12px; align-items: center; }
+.server-strip .svc form { margin: 0; }
+.strip { display: flex; flex-wrap: wrap; gap: 6px 20px; flex: 1; }
+.strip .pair { white-space: nowrap; }

@@ -8,6 +8,7 @@ repository.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+arc-swap = "1.9.5"
 argon2 = "0.6.0"
 askama = { version = "0.16.1", default-features = false, features = ["derive", "std", "urlencode"] }
 axum = { version = "0.8.9", default-features = false, features = ["http1", "tokio", "query", "matched-path"] }
@@ -38,6 +39,7 @@ subtle = "2.6.1"
 thiserror = "2.0.21"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "time", "sync", "signal"] }
 toml = "1.2.3"
+toml_edit = "0.25.21"
 tracing = "0.1.44"
 tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
 

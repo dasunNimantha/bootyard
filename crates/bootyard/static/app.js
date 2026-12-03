@@ -16,6 +16,10 @@
   });
   document.addEventListener("htmx:afterSwap", function (e) {
     init(e.detail.target);
+    // Keep a table filter applied when its rows are refreshed.
+    $$("[data-filter]").forEach(function (i) {
+      if (i.value) i.dispatchEvent(new Event("input"));
+    });
     var m = modal();
     if (!m || !isModalTarget(e)) return;
     if (!m.open) m.showModal();
@@ -187,7 +191,29 @@
     toast("bad", "Can't reach bootyard. Is it running?");
   });
 
+  // ---- small text files read into a form field (answer files)
+  function initFileTo(root) {
+    $$("input[type=file][data-file-to]", root).forEach(function (input) {
+      if (input.dataset.ready) return;
+      input.dataset.ready = "1";
+      input.addEventListener("change", function () {
+        var f = input.files && input.files[0];
+        if (!f) return;
+        if (f.size > 60000) { toast("bad", "That file is too large (60 KB at most)."); return; }
+        var r = new FileReader();
+        r.onload = function () {
+          var t = document.getElementById(input.dataset.fileTo);
+          if (t) t.value = r.result;
+          var n = document.getElementById(input.dataset.nameTo);
+          if (n && !n.value) n.value = f.name.replace(/[^A-Za-z0-9._-]/g, "_");
+        };
+        r.readAsText(f);
+      });
+    });
+  }
+
   function init(root) {
+    initFileTo(root);
     initTabs(root);
     initDeps(root);
     initSearch(root);

@@ -32,9 +32,7 @@ const ERR_ACCESS: u16 = 2;
 const ERR_ILLEGAL: u16 = 4;
 
 /// 1500 - IP (20) - UDP (8) - TFTP header (4).
-pub const MAX_BLKSIZE: usize = 1468;
 const MAX_WINDOW: u16 = 16;
-const RETRIES: u32 = 5;
 const MAX_TRANSFERS: usize = 64;
 
 /// The file contents for a requested path, if any.
@@ -43,7 +41,12 @@ pub type Resolver = Arc<dyn Fn(&str, Ipv4Addr) -> Option<Arc<[u8]>> + Send + Syn
 /// Transfers one client address may have running at once.
 const MAX_PER_PEER: usize = 4;
 
-pub async fn serve(sock: UdpSocket, local: Ipv4Addr, resolve: Resolver) -> std::io::Result<()> {
+pub async fn serve(
+    sock: UdpSocket,
+    local: Ipv4Addr,
+    resolve: Resolver,
+    opts: crate::config::Tftp,
+) -> std::io::Result<()> {
     let limit = Arc::new(Semaphore::new(MAX_TRANSFERS));
     let per_peer: Arc<std::sync::Mutex<std::collections::HashMap<Ipv4Addr, usize>>> =
         Arc::default();
@@ -68,6 +71,7 @@ pub async fn serve(sock: UdpSocket, local: Ipv4Addr, resolve: Resolver) -> std::
             *n += 1;
         }
         let resolve = resolve.clone();
+        let opts = opts.clone();
         let per_peer = per_peer.clone();
         let ip = *peer.ip();
         tokio::spawn(async move {
@@ -76,7 +80,8 @@ pub async fn serve(sock: UdpSocket, local: Ipv4Addr, resolve: Resolver) -> std::
             // Boot loaders are at most a few MB: a transfer that takes this
             // long is stuck or hostile.
             let deadline = Duration::from_secs(300);
-            if let Ok(Err(e)) = timeout(deadline, transfer(req, peer.into(), local, resolve)).await
+            if let Ok(Err(e)) =
+                timeout(deadline, transfer(req, peer.into(), local, resolve, opts)).await
             {
                 tracing::debug!(%peer, "TFTP transfer ended: {e}");
             }
@@ -159,6 +164,7 @@ async fn transfer(
     peer: SocketAddr,
     local: Ipv4Addr,
     resolve: Resolver,
+    opts: crate::config::Tftp,
 ) -> std::io::Result<()> {
     let sock = UdpSocket::bind((local, 0)).await?;
     sock.connect(peer).await?;
@@ -175,17 +181,22 @@ async fn transfer(
             .await?;
         return Ok(());
     };
-    let blksize = req.blksize.map_or(512, |b| b.min(MAX_BLKSIZE));
+    let max_blk = opts.max_blksize;
+    let blksize = req.blksize.map_or(512, |b| b.min(max_blk));
     // The client may ask for up to 255 s; waiting that long per packet would
     // let a few requests hold every transfer slot.
-    let wait = Duration::from_secs(req.timeout.unwrap_or(1).min(5));
+    let wait = Duration::from_secs(
+        req.timeout
+            .unwrap_or(opts.timeout_secs)
+            .min(opts.timeout_secs.max(5)),
+    );
     let window = req.windowsize.map_or(1, |w| w.min(MAX_WINDOW));
     let mut recv = vec![0u8; 1500];
 
     // Option acknowledgement, if the client asked for options.
     let mut oack = Vec::new();
     if let Some(b) = req.blksize {
-        oack.push(("blksize", b.min(MAX_BLKSIZE).to_string()));
+        oack.push(("blksize", b.min(max_blk).to_string()));
     }
     if let Some(t) = req.timeout {
         oack.push(("timeout", t.to_string()));
@@ -223,7 +234,7 @@ async fn transfer(
                 Ok(Err(e)) => return Err(e),
                 Err(_) => {
                     tries += 1;
-                    if tries >= RETRIES {
+                    if tries >= opts.retries {
                         return Ok(());
                     }
                 }
@@ -275,7 +286,7 @@ async fn transfer(
                 Ok(Err(e)) => return Err(e),
                 Err(_) => {
                     tries += 1;
-                    if tries >= RETRIES {
+                    if tries >= opts.retries {
                         return Ok(());
                     }
                     break; // resend from acked + 1
@@ -306,7 +317,12 @@ mod tests {
         let resolve: Resolver = Arc::new(move |p: &str, _ip| {
             files.iter().find(|(n, _)| n == p).map(|(_, d)| d.clone())
         });
-        tokio::spawn(serve(sock, Ipv4Addr::LOCALHOST, resolve));
+        tokio::spawn(serve(
+            sock,
+            Ipv4Addr::LOCALHOST,
+            resolve,
+            crate::config::Tftp::default(),
+        ));
         addr
     }
 

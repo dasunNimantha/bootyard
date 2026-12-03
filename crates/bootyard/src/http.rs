@@ -46,6 +46,9 @@ async fn boot_script(
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     let base = http_base(&s);
+    if !s.may_boot() {
+        return text(menu::paused());
+    }
     let Some(mac) = q.get("mac").and_then(|m| parse_mac(m)) else {
         return text(menu::bootstrap(&base));
     };
@@ -85,7 +88,7 @@ async fn boot_script(
             if secure_boot { ", Secure Boot on" } else { "" }
         ),
     );
-    let lib = s.library.clone();
+    let lib = s.library().clone();
     let items = tokio::task::spawn_blocking(move || lib.items())
         .await
         .unwrap_or_default();
@@ -118,7 +121,7 @@ async fn boot_script(
     // One-shot choice for this machine: <state_dir>/next/<mac> names an
     // image; it is used once.
     let next_file = s
-        .cfg
+        .cfg()
         .state_dir
         .join("next")
         .join(crate::state::mac_str(&mac).replace(':', "-"));
@@ -139,10 +142,11 @@ async fn boot_script(
                 .unwrap_or_default()
         }
     };
+    let cfg = s.cfg();
     let (default, timeout) = match (&next, &machine_default) {
         (Some(n), _) => (n.as_str(), 1),
-        (None, Some(d)) => (d.as_str(), s.cfg.menu.timeout_secs),
-        (None, None) => (s.cfg.menu.default.as_str(), s.cfg.menu.timeout_secs),
+        (None, Some(d)) => (d.as_str(), cfg.menu.timeout_secs),
+        (None, None) => (cfg.menu.default.as_str(), cfg.menu.timeout_secs),
     };
     text(menu::render(&MenuInput {
         base: &base,
@@ -215,7 +219,7 @@ async fn win_file(
     Query(q): Query<HashMap<String, String>>,
     Path((file, path)): Path<(String, String)>,
 ) -> Response {
-    let lib = s.library.clone();
+    let lib = s.library().clone();
     let p = path.clone();
     let Ok(Some((iso, ready))) = tokio::task::spawn_blocking(move || lib.ready(&p)).await else {
         return StatusCode::NOT_FOUND.into_response();
@@ -229,10 +233,10 @@ async fn win_file(
                 .map(|m| crate::state::mac_str(&m))
                 .unwrap_or_default();
             s.event(mac_raw, None, "win-boot", path.clone());
-            let pw = crate::smb::password(&s.cfg.state_dir).unwrap_or_default();
+            let pw = crate::smb::password(&s.cfg().state_dir).unwrap_or_default();
             text(crate::windows::agent_ini(&s, &path, &mac, &pw))
         }
-        "autounattend.xml" => match &s.cfg.windows.unattend {
+        "autounattend.xml" => match &s.cfg().windows.unattend {
             Some(f) => match std::fs::read(f) {
                 Ok(d) => ([(header::CONTENT_TYPE, "application/xml")], d).into_response(),
                 Err(_) => StatusCode::NOT_FOUND.into_response(),
@@ -265,7 +269,7 @@ async fn iso(
     headers: HeaderMap,
     Path(path): Path<String>,
 ) -> Response {
-    let lib = s.library.clone();
+    let lib = s.library().clone();
     let p = path.clone();
     let Ok(Some((file, ready))) = tokio::task::spawn_blocking(move || lib.ready(&p)).await else {
         return StatusCode::NOT_FOUND.into_response();
@@ -412,12 +416,14 @@ pub(crate) mod tests {
             .unwrap()
             .set_modified(old)
             .unwrap();
-        let cfg = crate::config::Config::parse(&format!(
-            "interface = \"lo\"\niso_dir = {:?}\nstate_dir = {:?}\n{extra}",
+        let text = format!(
+            "# test config\ninterface = \"lo\"\niso_dir = {:?}\nstate_dir = {:?}\n{extra}",
             iso_dir,
             d.path().join("state")
-        ))
-        .unwrap();
+        );
+        let cfg = crate::config::Config::parse(&text).unwrap();
+        let cfg_path = d.path().join("config.toml");
+        std::fs::write(&cfg_path, &text).unwrap();
         std::fs::create_dir_all(&cfg.state_dir).unwrap();
         let store = Arc::new(crate::store::Store::open_in_memory().unwrap());
         let s = Shared::new(
@@ -428,7 +434,8 @@ pub(crate) mod tests {
                 netmask: std::net::Ipv4Addr::new(255, 255, 255, 0),
             },
         )
-        .with_store(store);
+        .with_store(store)
+        .with_cfg_path(cfg_path);
         (Arc::new(s), d)
     }
 
@@ -471,7 +478,7 @@ pub(crate) mod tests {
         store
             .set_machine_default("bc:24:11:1f:be:79", None)
             .unwrap();
-        let next = s.cfg.state_dir.join("next");
+        let next = s.cfg().state_dir.join("next");
         std::fs::create_dir_all(&next).unwrap();
         std::fs::write(next.join(mac), "test.iso\n").unwrap();
         let menu = menu_for(&s, mac).await;

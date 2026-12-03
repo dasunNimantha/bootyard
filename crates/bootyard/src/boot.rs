@@ -13,6 +13,9 @@ use crate::assets;
 use crate::state::Shared;
 
 pub fn tftp_file(shared: &Shared, path: &str, ip: Ipv4Addr) -> Option<Arc<[u8]>> {
+    if !shared.may_boot() {
+        return None;
+    }
     let p = path
         .trim_start_matches('/')
         .replace('\\', "/")
@@ -48,10 +51,10 @@ pub fn tftp_file(shared: &Shared, path: &str, ip: Ipv4Addr) -> Option<Arc<[u8]>>
 }
 
 pub fn http_base(shared: &Shared) -> String {
-    if shared.cfg.http_port == 80 {
-        format!("http://{}", shared.iface.addr)
+    if shared.cfg().http_port == 80 {
+        format!("http://{}", shared.iface().addr)
     } else {
-        format!("http://{}:{}", shared.iface.addr, shared.cfg.http_port)
+        format!("http://{}:{}", shared.iface().addr, shared.cfg().http_port)
     }
 }
 

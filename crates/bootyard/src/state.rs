@@ -4,7 +4,11 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::net::Ipv4Addr;
-use std::sync::{Arc, Mutex};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
+
+use arc_swap::ArcSwap;
 
 use serde::Serialize;
 
@@ -60,13 +64,57 @@ struct Inner {
     events: VecDeque<Event>,
 }
 
+/// A request to rebind the boot services with a new configuration; the
+/// answer says whether it worked (on failure the old one keeps running).
+pub type Reload = (
+    Arc<Config>,
+    tokio::sync::oneshot::Sender<Result<(), String>>,
+);
+
 pub struct Shared {
-    pub cfg: Config,
-    pub iface: Iface,
-    pub library: std::sync::Arc<crate::library::Library>,
+    cfg: ArcSwap<Config>,
+    iface: ArcSwap<Iface>,
+    library: ArcSwap<crate::library::Library>,
+    /// The file settings are saved to (None in tests and `check`).
+    pub cfg_path: Option<PathBuf>,
     /// Persistent machines and events (None in tests and `check`).
     pub store: Option<Arc<Store>>,
+    /// Boot service paused from the UI: no boot answers until resumed.
+    paused: AtomicBool,
+    reload: OnceLock<tokio::sync::mpsc::Sender<Reload>>,
     inner: Mutex<Inner>,
+}
+
+/// Whether going from `a` to `b` needs the boot services rebound (new
+/// interface, ports, DHCP or TFTP settings, or ISO folder).
+pub fn needs_rebind(a: &Config, b: &Config) -> bool {
+    a.interface != b.interface
+        || a.address != b.address
+        || a.http_port != b.http_port
+        || a.nbd_port != b.nbd_port
+        || a.windows.smb_port != b.windows.smb_port
+        || a.dhcp != b.dhcp
+        || a.tftp != b.tftp
+        || a.iso_dir != b.iso_dir
+}
+
+fn new_library(cfg: &Config, iface: Iface) -> crate::library::Library {
+    let (server, http_port, nbd_port) = (iface.addr, cfg.http_port, cfg.nbd_port);
+    crate::library::Library::new(
+        cfg.iso_dir.clone(),
+        std::sync::Arc::new(move |rel: &str, a: &crate::iso::Analysis| {
+            // Only x86-64 has a hook build so far.
+            if !a.bios && !a.efi.contains(&crate::arch::Arch::X64Efi) {
+                return Vec::new();
+            }
+            crate::hook::cpio(&crate::hook::HookConfig {
+                server,
+                http_port,
+                nbd_port,
+                export: rel,
+            })
+        }),
+    )
 }
 
 pub fn now() -> u64 {
@@ -78,28 +126,114 @@ pub fn now() -> u64 {
 
 impl Shared {
     pub fn new(cfg: Config, iface: Iface) -> Self {
-        let (server, http_port, nbd_port) = (iface.addr, cfg.http_port, cfg.nbd_port);
-        let library = std::sync::Arc::new(crate::library::Library::new(
-            cfg.iso_dir.clone(),
-            std::sync::Arc::new(move |rel: &str, a: &crate::iso::Analysis| {
-                // Only x86-64 has a hook build so far.
-                if !a.bios && !a.efi.contains(&crate::arch::Arch::X64Efi) {
-                    return Vec::new();
-                }
-                crate::hook::cpio(&crate::hook::HookConfig {
-                    server,
-                    http_port,
-                    nbd_port,
-                    export: rel,
-                })
-            }),
-        ));
+        let library = Arc::new(new_library(&cfg, iface));
         Shared {
-            cfg,
-            iface,
-            library,
+            cfg: ArcSwap::from_pointee(cfg),
+            iface: ArcSwap::from_pointee(iface),
+            library: ArcSwap::new(library),
+            cfg_path: None,
             store: None,
+            paused: AtomicBool::new(false),
+            reload: OnceLock::new(),
             inner: Mutex::new(Inner::default()),
+        }
+    }
+
+    /// The configuration in use now.
+    pub fn cfg(&self) -> Arc<Config> {
+        self.cfg.load_full()
+    }
+
+    /// The boot interface now.
+    pub fn iface(&self) -> Iface {
+        **self.iface.load()
+    }
+
+    /// The image library now (replaced when the address, ports or ISO
+    /// folder change, since the images embed them).
+    pub fn library(&self) -> Arc<crate::library::Library> {
+        self.library.load_full()
+    }
+
+    pub fn with_cfg_path(mut self, p: PathBuf) -> Self {
+        self.cfg_path = Some(p);
+        self
+    }
+
+    /// Called by the service supervisor, which handles rebinds.
+    pub fn set_reloader(&self, tx: tokio::sync::mpsc::Sender<Reload>) {
+        let _ = self.reload.set(tx);
+    }
+
+    /// Switches to `cfg` and `iface` (the supervisor, after binding).
+    pub fn install(&self, cfg: Arc<Config>, iface: Iface) {
+        let old = self.cfg();
+        let lib_changed = old.iso_dir != cfg.iso_dir
+            || old.http_port != cfg.http_port
+            || old.nbd_port != cfg.nbd_port
+            || self.iface().addr != iface.addr;
+        if lib_changed {
+            self.library.store(Arc::new(new_library(&cfg, iface)));
+        }
+        self.iface.store(Arc::new(iface));
+        self.cfg.store(cfg);
+    }
+
+    /// Applies a new configuration: rebinds the services when needed (see
+    /// [`needs_rebind`]), otherwise switches at once.
+    pub async fn apply(&self, cfg: Config) -> Result<(), String> {
+        let cfg = Arc::new(cfg);
+        if !needs_rebind(&self.cfg(), &cfg) {
+            self.cfg.store(cfg);
+            return Ok(());
+        }
+        let tx = self
+            .reload
+            .get()
+            .ok_or("network settings can't be changed while running this way")?;
+        let (otx, orx) = tokio::sync::oneshot::channel();
+        tx.send((cfg, otx))
+            .await
+            .map_err(|_| "the boot services are stopping".to_string())?;
+        orx.await
+            .map_err(|_| "the boot services are stopping".to_string())?
+    }
+
+    /// Whether boot requests are answered now.
+    pub fn may_boot(&self) -> bool {
+        !self.paused()
+    }
+
+    pub fn paused(&self) -> bool {
+        self.paused.load(Ordering::Relaxed)
+    }
+
+    /// Pauses or resumes booting; kept across restarts in the state folder.
+    pub fn set_paused(&self, p: bool) {
+        self.paused.store(p, Ordering::Relaxed);
+        let f = self.cfg().state_dir.join("paused");
+        let r = if p {
+            std::fs::write(&f, b"paused from the admin UI\n")
+        } else {
+            std::fs::remove_file(&f).or_else(|e| {
+                if e.kind() == std::io::ErrorKind::NotFound {
+                    Ok(())
+                } else {
+                    Err(e)
+                }
+            })
+        };
+        if let Err(e) = r {
+            tracing::warn!("{}: {e}", f.display());
+        }
+    }
+
+    /// Reads the paused flag left by a previous run.
+    pub fn load_paused(&self) {
+        let p = self.cfg().state_dir.join("paused").exists();
+        self.paused.store(p, Ordering::Relaxed);
+        if p {
+            tracing::warn!("boot service paused (resume it in the admin UI)");
         }
     }
 

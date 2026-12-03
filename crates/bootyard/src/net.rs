@@ -31,6 +31,21 @@ impl Iface {
     }
 }
 
+/// This host's IPv4 addresses (interface, address, netmask), loopback
+/// excluded, in the system's order.
+pub fn ipv4_addresses() -> Vec<(String, Ipv4Addr, Ipv4Addr)> {
+    let Ok(addrs) = nix::ifaddrs::getifaddrs() else {
+        return Vec::new();
+    };
+    addrs
+        .filter_map(|ifa| {
+            let a = ifa.address.as_ref()?.as_sockaddr_in()?.ip();
+            let m = ifa.netmask.as_ref()?.as_sockaddr_in()?.ip();
+            (!a.is_loopback()).then_some((ifa.interface_name, a, m))
+        })
+        .collect()
+}
+
 /// The interface's index and IPv4 address (`want`, or the first one).
 pub fn lookup_iface(name: &str, want: Option<Ipv4Addr>) -> io::Result<Iface> {
     let index = nix::net::if_::if_nametoindex(name)

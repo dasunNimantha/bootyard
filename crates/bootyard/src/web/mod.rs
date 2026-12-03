@@ -5,6 +5,7 @@
 pub mod auth;
 mod boot;
 mod pages;
+mod settings;
 pub mod tls;
 mod views;
 
@@ -42,7 +43,7 @@ pub type Shared = Arc<AppState>;
 impl AppState {
     pub fn new(boot: Arc<crate::state::Shared>, store: Arc<Store>) -> Shared {
         Arc::new(Self {
-            secure_cookies: !boot.cfg.ui.insecure_http,
+            secure_cookies: !boot.cfg().ui.insecure_http,
             boot,
             store,
             ip_limiter: Mutex::new(IpLimiter::default()),
@@ -66,7 +67,7 @@ impl AppState {
     }
 
     pub fn setup_token_path(&self) -> PathBuf {
-        setup_token_path(&self.boot.cfg.state_dir)
+        setup_token_path(&self.boot.cfg().state_dir)
     }
 
     pub(crate) fn audit(&self, actor: &str, action: &str, target: &str, ip: IpAddr) {
@@ -131,6 +132,7 @@ pub fn router(state: Shared) -> Router {
     let ui = Router::new()
         .route("/", get(boot::dashboard))
         .route("/live", get(boot::live))
+        .route("/live/machines", get(boot::live_machines))
         .route("/setup", get(pages::setup_page).post(pages::setup_submit))
         .route("/login", get(pages::login_page).post(pages::login_submit))
         .route("/logout", post(pages::logout))
@@ -146,8 +148,18 @@ pub fn router(state: Shared) -> Router {
         )
         .route("/machines/{mac}/forget", post(boot::forget))
         .route("/events", get(boot::events))
-        .route("/settings", get(pages::settings))
+        .route("/settings", get(settings::index))
         .route("/settings/password", post(pages::change_password))
+        .route("/settings/windows/answer", post(settings::answer_upload))
+        .route(
+            "/settings/windows/answer/delete",
+            post(settings::answer_delete),
+        )
+        .route(
+            "/settings/{tab}",
+            get(settings::page).post(settings::submit),
+        )
+        .route("/pause", post(settings::pause))
         .layer(middleware::from_fn(detach_writes))
         .layer(middleware::from_fn_with_state(state.clone(), guard));
     Router::new()
@@ -158,8 +170,19 @@ pub fn router(state: Shared) -> Router {
             "/favicon.ico",
             get(|| async { Redirect::permanent("/assets/favicon.svg") }),
         )
+        .layer(middleware::from_fn_with_state(state.clone(), allow_list))
         .layer(middleware::from_fn(security_headers))
         .with_state(state)
+}
+
+/// `[ui] allow`: only these addresses may use the UI at all.
+async fn allow_list(State(st): State<Shared>, req: Request, next: Next) -> Response {
+    let ip = peer_ip(&req);
+    if !st.boot.cfg().ui.allows(ip) {
+        tracing::warn!(%ip, "admin UI request from an address not in [ui] allow");
+        return (StatusCode::FORBIDDEN, "Not allowed from this address.").into_response();
+    }
+    next.run(req).await
 }
 
 pub(crate) fn peer_ip(req: &Request) -> IpAddr {
@@ -196,7 +219,7 @@ async fn guard(State(st): State<Shared>, req: Request, next: Next) -> Response {
         .filter_map(|v| v.to_str().ok())
         .collect::<Vec<_>>()
         .join("; ");
-    if !st.boot.cfg.ui.auth {
+    if !st.boot.cfg().ui.auth {
         return open_access(&st, req, ip, &path, &cookies, next).await;
     }
     match st.store.admin_count() {
@@ -437,13 +460,13 @@ async fn asset(axum::extract::Path(file): axum::extract::Path<String>) -> Respon
 /// Opens the store, makes the certificate (unless plain HTTP) and the setup
 /// token, and serves the admin UI until it fails.
 pub async fn serve(boot: Arc<crate::state::Shared>, store: Arc<Store>) -> Result<(), String> {
-    let cfg = &boot.cfg;
+    let cfg = &boot.cfg();
     let addr = cfg.ui.listen;
     let tls = if cfg.ui.insecure_http {
         None
     } else {
         let mut names = tls::subject_names(addr.ip());
-        let a = boot.iface.addr.to_string();
+        let a = boot.iface().addr.to_string();
         if !names.contains(&a) {
             names.push(a);
         }

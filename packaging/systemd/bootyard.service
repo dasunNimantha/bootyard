@@ -18,7 +18,8 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=yes
 ProtectSystem=strict
-ReadWritePaths=/var/lib/bootyard
+# Settings saved from the admin UI go to /etc/bootyard/config.toml.
+ReadWritePaths=/var/lib/bootyard /etc/bootyard
 # ISO folders may live under /home: readable, never writable.
 ProtectHome=read-only
 PrivateTmp=yes

@@ -1,6 +1,6 @@
 {% extends "app.html" %}
 {% block content %}
-<div class="page-head"><div><h1>{% if name.is_empty() %}<span class="mono">{{ mac }}</span>{% else %}{{ name }}{% endif %}</h1><p class="sub"><span class="mono">{{ mac }}</span> · {{ arch }} · {{ ip }} · last seen {{ last_seen }}</p></div><a class="btn ghost" href="/machines">All machines</a></div>
+<div class="page-head"><div><h1>{% if name.is_empty() %}<span class="mono">{{ mac }}</span>{% else %}{{ name }}{% endif %}</h1><p class="sub"><span class="mono">{{ mac }}</span> · {{ arch }} · {{ ip }} · last seen {{ last_seen }}</p></div><a class="btn ghost" href="/">All machines</a></div>
 {% if let Some(e) = error %}<div class="callout bad mb" role="alert"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>{{ e }}</span></div>{% endif %}
 <div class="grid two-col">
   <div class="grid start">

@@ -21,14 +21,15 @@ pub fn agent_ini(s: &Shared, image: &str, mac: &str, password: &str) -> String {
     let (image, mac) = (clean(image), clean(mac));
     let (image, mac) = (image.as_str(), mac.as_str());
     let lines = [
-        format!("server={}", s.iface.addr),
-        format!("http_port={}", s.cfg.http_port),
+        format!("server={}", s.iface().addr),
+        format!("http_port={}", s.cfg().http_port),
         format!("share={}", crate::smb::SHARE),
         format!("user={}", crate::smb::USER),
         format!("password={password}"),
         format!("image={}", image.replace('/', "\\")),
         format!("mac={mac}"),
-        format!("bypass_win11={}", u8::from(s.cfg.windows.bypass_win11)),
+        format!("bypass_hw={}", u8::from(s.cfg().windows.hw_bypass())),
+        format!("bypass_nro={}", u8::from(s.cfg().windows.nro_bypass())),
     ];
     let mut out = lines.join("\r\n");
     out.push_str("\r\n");

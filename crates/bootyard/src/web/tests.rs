@@ -121,7 +121,7 @@ impl App {
     fn next_file(&self) -> std::path::PathBuf {
         self.st
             .boot
-            .cfg
+            .cfg()
             .state_dir
             .join("next")
             .join(MAC.replace(':', "-"))
@@ -180,8 +180,10 @@ async fn setup_login_csrf_and_sessions() {
         )
         .await;
     assert_eq!(s, StatusCode::SEE_OTHER);
-    let (_, html, _) = app.page("/machines").await;
+    let (_, html, _) = app.page("/").await;
     assert!(html.contains("&#60;b&#62;lab&#60;/b&#62;") && !html.contains("<b>lab"));
+    let (_, frag, _) = app.page("/live/machines").await;
+    assert!(frag.contains("&#60;b&#62;lab") && frag.contains(MAC));
     // Security headers.
     let (_, _, h) = app.page("/").await;
     let csp = h.get("content-security-policy").unwrap().to_str().unwrap();
@@ -190,7 +192,14 @@ async fn setup_login_csrf_and_sessions() {
     // Signed out: pages need a session, htmx gets a redirect header.
     let (s, _, _) = app.post("/logout", &format!("csrf={c}")).await;
     assert_eq!(s, StatusCode::SEE_OTHER);
-    for p in ["/", "/images", "/machines", "/events", "/settings", "/live"] {
+    for p in [
+        "/",
+        "/images",
+        "/events",
+        "/settings",
+        "/live",
+        "/live/machines",
+    ] {
         let (s, _, h) = app.page(p).await;
         assert_eq!(
             (s, h.get("location").unwrap().to_str().unwrap()),
@@ -228,7 +237,7 @@ async fn setup_login_csrf_and_sessions() {
         (s, h["location"].to_str().unwrap()),
         (StatusCode::SEE_OTHER, "/")
     );
-    let (s, _, _) = app.page("/settings").await;
+    let (s, _, _) = app.page("/settings/network").await;
     assert_eq!(s, StatusCode::OK);
     let audit = app.st.store.recent_audit(10).unwrap();
     let actions: Vec<&str> = audit.iter().map(|a| a.action.as_str()).collect();
@@ -345,7 +354,7 @@ async fn machine_default_changes_the_menu() {
             .await
             .contains("choose --default iso0 --timeout 10000 ")
     );
-    let (_, html, _) = app.page("/machines").await;
+    let (_, html, _) = app.page("/").await;
     assert!(html.contains("test.iso"));
     let (_, html, _) = app.page(&format!("/machines/{MAC}")).await;
     assert!(
@@ -373,7 +382,7 @@ async fn pages_render() {
     );
     let (s, html, _) = app.page("/").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(html.contains("hx-get=\"/live\"") && html.contains("hx-trigger=\"every 2s\""));
+    assert!(html.contains("hx-get=\"/live?page=1\"") && html.contains("hx-trigger=\"every 2s\""));
     assert!(html.contains("machines seen today"));
     let (s, html, _) = app.page("/live").await;
     assert_eq!(s, StatusCode::OK);
@@ -419,9 +428,22 @@ async fn pages_render() {
     let (_, html, _) = app.page("/events?client=10.0.0.1").await;
     assert!(html.contains("No events."));
 
-    let (s, html, _) = app.page("/settings").await;
+    let (s, _, h) = app.page("/settings").await;
+    assert_eq!(
+        (s, h[header::LOCATION].to_str().unwrap()),
+        (StatusCode::SEE_OTHER, "/settings/network")
+    );
+    let (s, html, _) = app.page("/settings/network").await;
     assert_eq!(s, StatusCode::OK);
-    assert!(html.contains("DHCP mode") && html.contains("proxy") && html.contains("Audit log"));
+    assert!(
+        html.contains("DHCP mode")
+            && html.contains("value=\"proxy\" checked")
+            && html.contains("Audit log")
+    );
+    for t in ["boot", "windows", "access", "audit"] {
+        let (s, _, _) = app.page(&format!("/settings/{t}")).await;
+        assert_eq!(s, StatusCode::OK, "{t}");
+    }
 
     // Forget the machine (htmx post).
     let req = Request::post(format!("/machines/{MAC}/forget"))
@@ -433,7 +455,7 @@ async fn pages_render() {
     let (s, _, h) = app.send(req).await;
     assert_eq!(
         (s, h["hx-redirect"].to_str().unwrap()),
-        (StatusCode::OK, "/machines")
+        (StatusCode::OK, "/")
     );
     assert!(app.st.store.machine(MAC).unwrap().is_none());
 
@@ -463,7 +485,8 @@ async fn change_password_ends_sessions() {
             &format!("csrf={c}&current=wrong&password=new+password+1&password2=new+password+1"),
         )
         .await;
-    assert_eq!(s, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(s, StatusCode::SEE_OTHER, "{html}");
+    let (_, html, _) = app.page("/settings/access").await;
     assert!(html.contains("current password is wrong"));
     let (s, _, _) = app
         .post(
@@ -517,7 +540,189 @@ async fn without_auth_pages_open_but_posts_need_the_csrf_token() {
         .post("/machines/aa:bb:cc:dd:ee:ff/forget", &format!("csrf={c}"))
         .await;
     assert_ne!(s, StatusCode::FORBIDDEN);
-    // The settings page explains how to turn sign-in on.
-    let (_, html, _) = app.page("/settings").await;
-    assert!(html.contains("auth = true"));
+    // The access settings offer to turn the login on.
+    let (_, html, _) = app.page("/settings/access").await;
+    assert!(html.contains("Login required") && html.contains("create the admin account"));
+}
+
+impl App {
+    fn open_csrf(&self) -> String {
+        self.cookies
+            .iter()
+            .find(|(k, _)| k == "bootyard_csrf")
+            .map(|(_, v)| v.clone())
+            .expect("csrf cookie")
+    }
+
+    fn cfg_text(&self) -> String {
+        std::fs::read_to_string(self.st.boot.cfg_path.as_ref().unwrap()).unwrap()
+    }
+}
+
+#[tokio::test]
+async fn settings_are_saved_and_applied() {
+    let mut app = App::open();
+    app.page("/settings/boot").await;
+    let c = app.open_csrf();
+
+    // Boot menu: applied at once and written to the file, comments kept.
+    let (s, _, h) = app
+        .post(
+            "/settings/boot",
+            &format!("csrf={c}&default=test.iso&timeout_secs=42"),
+        )
+        .await;
+    assert_eq!(
+        (s, h[header::LOCATION].to_str().unwrap()),
+        (StatusCode::SEE_OTHER, "/settings/boot")
+    );
+    let cfg = app.st.boot.cfg();
+    assert_eq!(
+        (cfg.menu.default.as_str(), cfg.menu.timeout_secs),
+        ("test.iso", 42)
+    );
+    let text = app.cfg_text();
+    assert!(
+        text.starts_with("# test config") && text.contains("timeout_secs = 42"),
+        "{text}"
+    );
+    let (_, html, _) = app.page("/settings/boot").await;
+    assert!(html.contains("Saved and applied"));
+
+    // Invalid input: an error, nothing changed.
+    app.post(
+        "/settings/boot",
+        &format!("csrf={c}&default=test.iso&timeout_secs=abc"),
+    )
+    .await;
+    let (_, html, _) = app.page("/settings/boot").await;
+    assert!(html.contains("is not a number"), "{html}");
+    app.post(
+        "/settings/boot",
+        &format!("csrf={c}&default=gone.iso&timeout_secs=5"),
+    )
+    .await;
+    assert_eq!(app.st.boot.cfg().menu.timeout_secs, 42);
+    assert_eq!(app.cfg_text(), text);
+
+    // Network: only this host's addresses.
+    app.post("/settings/network", &format!("csrf={c}&server=eth9%7C203.0.113.1&mode=proxy&lease_secs=3600&http_port=80&nbd_port=10809&smb_port=445&tftp_timeout=1&tftp_retries=5&tftp_blksize=1468")).await;
+    let (_, html, _) = app.page("/settings/network").await;
+    assert!(html.contains("is not an address of eth9"), "{html}");
+
+    // Windows: separate bypasses; answer files kept in the state folder.
+    app.post(
+        "/settings/windows",
+        &format!("csrf={c}&bypass_hw=on&answer="),
+    )
+    .await;
+    let w = app.st.boot.cfg().windows.clone();
+    assert!(w.hw_bypass() && !w.nro_bypass());
+    let xml =
+        enc("<?xml version=\"1.0\"?><unattend xmlns=\"urn:schemas-microsoft-com:unattend\"/>");
+    app.post(
+        "/settings/windows/answer",
+        &format!("csrf={c}&name=lab.xml&content={xml}"),
+    )
+    .await;
+    app.post(
+        "/settings/windows/answer",
+        &format!("csrf={c}&name=..%2Fx.xml&content={xml}"),
+    )
+    .await;
+    let (_, html, _) = app.page("/settings/windows").await;
+    assert!(html.contains("File name: letters"), "{html}");
+    app.post("/settings/windows", &format!("csrf={c}&answer=lab.xml"))
+        .await;
+    let u = app.st.boot.cfg().windows.unattend.clone().unwrap();
+    assert!(u.ends_with("answers/lab.xml") && u.is_file());
+    assert!(!app.st.boot.cfg().windows.hw_bypass());
+    app.post(
+        "/settings/windows/answer/delete",
+        &format!("csrf={c}&name=lab.xml"),
+    )
+    .await;
+    assert!(!u.exists() && app.st.boot.cfg().windows.unattend.is_none());
+
+    // Access: an allow-list without this browser's address is refused.
+    app.post(
+        "/settings/access",
+        &format!("csrf={c}&session_hours=12&allow=10.0.0.0%2F8"),
+    )
+    .await;
+    assert!(app.st.boot.cfg().ui.allow.is_empty());
+    app.post(
+        "/settings/access",
+        &format!("csrf={c}&session_hours=8&allow=192.0.2.0%2F24%0A10.0.0.0%2F8"),
+    )
+    .await;
+    let ui = app.st.boot.cfg().ui.clone();
+    assert_eq!((ui.session_hours, ui.allow.len()), (8, 2));
+    // Turning the login on creates the admin and ends this open visit.
+    let (s, _, h) = app
+        .post("/settings/access", &format!("csrf={c}&auth=on&session_hours=8&allow=192.0.2.0%2F24&username=boss&password=a+long+password&password2=a+long+password"))
+        .await;
+    assert_eq!(
+        (s, h[header::LOCATION].to_str().unwrap()),
+        (StatusCode::SEE_OTHER, "/login")
+    );
+    assert!(app.st.boot.cfg().ui.auth);
+    assert_eq!(app.st.store.admin_count().unwrap(), 1);
+    let audit = app.st.store.recent_audit(20).unwrap();
+    assert!(
+        audit
+            .iter()
+            .filter(|a| a.action == "settings saved")
+            .count()
+            >= 5
+    );
+}
+
+#[tokio::test]
+async fn ui_allow_list_blocks_other_addresses() {
+    let mut app = App::with("[ui]\nallow = [\"10.0.0.0/8\"]\n");
+    let (s, body, _) = app.page("/").await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{body}");
+}
+
+#[tokio::test]
+async fn pause_stops_boot_answers() {
+    let mut app = App::open();
+    app.page("/").await;
+    let c = app.open_csrf();
+    app.post("/pause", &format!("csrf={c}&paused=1")).await;
+    assert!(app.st.boot.paused());
+    assert!(app.st.boot.cfg().state_dir.join("paused").exists());
+    let menu = crate::http::tests::menu_for(&app.st.boot, MAC).await;
+    assert!(menu.contains("paused") && menu.contains("exit"), "{menu}");
+    let (_, html, _) = app.page("/").await;
+    assert!(html.contains("Resume booting"));
+    app.post("/pause", &format!("csrf={c}&paused=0")).await;
+    assert!(!app.st.boot.paused());
+    let menu = crate::http::tests::menu_for(&app.st.boot, MAC).await;
+    assert!(menu.contains("menu"), "{menu}");
+}
+
+#[tokio::test]
+async fn dashboard_event_pages() {
+    let mut app = App::open();
+    let m = crate::state::parse_mac(MAC).unwrap();
+    for i in 0..25 {
+        app.st.boot.event(Some(m), None, "menu", format!("ev{i}"));
+    }
+    let (_, html, _) = app.page("/").await;
+    // Page 1 is live (polled), and shows the newest.
+    assert!(
+        html.contains("hx-trigger=\"every 2s\"")
+            && html.contains("ev24<")
+            && html.contains("Page 1 of 3"),
+        "{html}"
+    );
+    let (_, frag, _) = app.page("/live?page=3").await;
+    assert!(frag.contains("ev0<") && !frag.contains("every 2s") && frag.contains("Page 3 of 3"));
+    let (s, _, h) = app.page("/machines").await;
+    assert_eq!(
+        (s, h[header::LOCATION].to_str().unwrap()),
+        (StatusCode::SEE_OTHER, "/")
+    );
 }

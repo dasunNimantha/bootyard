@@ -1,14 +1,31 @@
 {% extends "app.html" %}
 {% block content %}
-<div class="page-head"><div><h1>Dashboard</h1><p class="sub">Menu default: {{ default_image }}</p></div></div>
+<div class="page-head"><div><h1>Home</h1><p class="sub">Menu default: {{ default_image }}</p></div></div>
+<div class="card card-pad mb server-strip">
+  <div class="svc">
+    {% if paused %}<span class="badge bad">Paused</span>{% else %}<span class="badge ok"><span class="live-dot" aria-hidden="true"></span>Running</span>{% endif %}
+    <form method="post" action="/pause"{% if !paused %} hx-post="/pause" hx-confirm="Pause booting? Machines will boot from their disks until you resume."{% endif %}>
+      <input type="hidden" name="csrf" value="{{ l.csrf }}">
+      <input type="hidden" name="paused" value="{% if paused %}0{% else %}1{% endif %}">
+      <button class="btn{% if paused %} primary{% endif %}" type="submit">{% if paused %}Resume booting{% else %}Pause booting{% endif %}</button>
+    </form>
+  </div>
+  <div class="small strip">{% for (k, v) in server %}<span class="pair"><span class="muted">{{ k }}</span> <span class="mono">{{ v }}</span></span>{% endfor %}</div>
+  <a class="small" href="/settings/network">Change</a>
+</div>
 <div class="grid stats">
   <a class="card stat plain" href="/images"><div class="ico"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#disc"></use></svg></div><div><div class="num">{{ ready }}</div><div class="lbl">images ready</div>{% if copying > 0 || failed > 0 %}<div class="meta">{% if copying > 0 %}{{ copying }} still copying{% endif %}{% if copying > 0 && failed > 0 %} · {% endif %}{% if failed > 0 %}{{ failed }} not usable{% endif %}</div>{% endif %}</div></a>
   {% if failed > 0 %}<a class="card stat plain" href="/images"><div class="ico red"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg></div><div><div class="num">{{ failed }}</div><div class="lbl">images not usable</div></div></a>{% endif %}
   {% if copying > 0 %}<a class="card stat plain" href="/images"><div class="ico amber"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#clock"></use></svg></div><div><div class="num">{{ copying }}</div><div class="lbl">images still copying</div></div></a>{% endif %}
-  <a class="card stat plain" href="/machines"><div class="ico"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#monitor"></use></svg></div><div><div class="num">{{ machines_today }}</div><div class="lbl">machines seen today</div><div class="meta">{{ machines_total }} known</div></div></a>
+  <a class="card stat plain" href="#machines"><div class="ico"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#monitor"></use></svg></div><div><div class="num">{{ machines_today }}</div><div class="lbl">machines seen today</div><div class="meta">{{ machines_total }} known</div></div></a>
+</div>
+<div class="card mb">
+  <div class="card-head"><h2>Machines</h2><span class="small muted">Without their own default, machines start {{ default_image }}</span></div>
+  <div class="toolbar"><label class="search"><span class="sr-only">Search</span><svg class="i sm" aria-hidden="true"><use href="/assets/icons.svg#search"></use></svg><input type="search" placeholder="Filter…  ( / )" data-filter="#machines-table" data-filter-empty="#machines-none" autocomplete="off"></label></div>
+  <div id="machines" hx-get="/live/machines" hx-trigger="every 5s" hx-swap="innerHTML">{{ machines_html|safe }}</div>
 </div>
 <div class="card">
-  <div class="card-head"><h2><span class="live-dot" aria-hidden="true"></span> Live boots</h2><a class="small" href="/events">All events</a></div>
-  <div id="live" hx-get="/live" hx-trigger="every 2s" hx-swap="innerHTML">{% include "live.html" %}</div>
+  <div class="card-head"><h2><span class="live-dot" aria-hidden="true"></span> Recent boot events</h2><a class="small" href="/events">All events</a></div>
+  {{ live_html|safe }}
 </div>
 {% endblock %}

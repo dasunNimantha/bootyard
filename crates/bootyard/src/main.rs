@@ -124,32 +124,158 @@ fn serve(path: PathBuf) -> Result<(), String> {
         .build()
         .map_err(|e| e.to_string())?;
     rt.block_on(async move {
-        let shared = Arc::new(Shared::new(cfg, iface).with_store(store.clone()));
+        let shared = Arc::new(
+            Shared::new(cfg, iface)
+                .with_store(store.clone())
+                .with_cfg_path(path),
+        );
+        shared.load_paused();
+        let cfg = shared.cfg();
         tracing::info!(
             "bootyard {} on {} ({}), DHCP {:?}, images in {}",
             env!("CARGO_PKG_VERSION"),
-            shared.cfg.interface,
+            cfg.interface,
             iface.addr,
-            shared.cfg.dhcp.mode,
-            shared.cfg.iso_dir.display()
+            cfg.dhcp.mode,
+            cfg.iso_dir.display()
         );
 
-        tokio::spawn(bootyard::library::refresh_loop(shared.library.clone()));
+        let s = shared.clone();
+        tokio::spawn(bootyard::library::refresh_loop(move || s.library()));
 
+        // The admin UI runs for the whole process; the boot services are
+        // rebound when their settings change in it.
+        let ui = bootyard::web::serve(shared.clone(), store);
+        tokio::spawn(async move {
+            if let Err(e) = ui.await {
+                tracing::error!("admin UI stopped (booting continues): {e}");
+            }
+        });
+
+        let (tx, mut reloads) = tokio::sync::mpsc::channel(1);
+        shared.set_reloader(tx);
+        let mut svc = Services::start(&shared).await?;
+        loop {
+            tokio::select! {
+                Some((cfg, reply)) = reloads.recv() => {
+                    let r = rebind(&shared, &mut svc, cfg).await;
+                    if let Err(e) = &r {
+                        tracing::error!("new network settings not applied: {e}");
+                    }
+                    let _ = reply.send(r);
+                }
+                e = svc.fatal.recv() => {
+                    return Err(e.unwrap_or_else(|| "boot services stopped".into()));
+                }
+                _ = tokio::signal::ctrl_c() => {
+                    tracing::info!("stopping");
+                    return Ok(());
+                }
+            }
+        }
+    })
+}
+
+/// Stops the boot services and starts them with `cfg`; if that fails (a
+/// port is taken, the interface has no address) the old settings are put
+/// back.
+async fn rebind(shared: &Arc<Shared>, svc: &mut Services, cfg: Arc<Config>) -> Result<(), String> {
+    let iface = net::lookup_iface(&cfg.interface, cfg.address).map_err(|e| e.to_string())?;
+    let (old_cfg, old_iface) = (shared.cfg(), shared.iface());
+    svc.stop().await;
+    shared.install(cfg, iface);
+    match Services::start(shared).await {
+        Ok(s) => {
+            *svc = s;
+            let c = shared.cfg();
+            tracing::info!(
+                "boot services restarted on {} ({}), DHCP {:?}",
+                c.interface,
+                iface.addr,
+                c.dhcp.mode
+            );
+            Ok(())
+        }
+        Err(e) => {
+            shared.install(old_cfg, old_iface);
+            *svc = Services::start(shared)
+                .await
+                .map_err(|e2| format!("{e}; restoring the old settings failed too: {e2}"))?;
+            Err(e)
+        }
+    }
+}
+
+/// The running boot services: DHCP, TFTP, HTTP, NBD and SMB.
+struct Services {
+    tasks: Vec<tokio::task::JoinHandle<()>>,
+    /// A service that fails while running reports here; bootyard exits.
+    fatal: tokio::sync::mpsc::Receiver<String>,
+}
+
+impl Services {
+    /// Binds every port first, then starts the services: an error means
+    /// nothing was started.
+    async fn start(shared: &Arc<Shared>) -> Result<Services, String> {
+        let cfg = shared.cfg();
+        let iface = shared.iface();
+
+        let dhcp_socks = dhcp::bind(shared).map_err(|e| format!("DHCP bind (67, 4011): {e}"))?;
         let tftp_sock = tokio::net::UdpSocket::bind((iface.addr, 69))
             .await
             .map_err(|e| format!("TFTP bind {}:69: {e}", iface.addr))?;
-        let s = shared.clone();
-        let resolve: tftp::Resolver =
-            Arc::new(move |p: &str, ip: Ipv4Addr| boot::tftp_file(&s, p, ip));
-        let tftp_task = tftp::serve(tftp_sock, iface.addr, resolve);
-
         // Boot services listen on the boot interface's address only: other
         // networks of a multi-homed host can't reach them.
-        let http_addr = SocketAddr::from((iface.addr, shared.cfg.http_port));
+        let http_addr = SocketAddr::from((iface.addr, cfg.http_port));
         let listener = std::net::TcpListener::bind(http_addr)
             .map_err(|e| format!("HTTP bind {http_addr}: {e}"))?;
         listener.set_nonblocking(true).map_err(|e| e.to_string())?;
+        let nbd_addr = SocketAddr::from((iface.addr, cfg.nbd_port));
+        let nbd_listener = tokio::net::TcpListener::bind(nbd_addr)
+            .await
+            .map_err(|e| format!("NBD bind {nbd_addr}: {e}"))?;
+        // The SMB server binds its own socket: check the port is free first.
+        let smb_addr = SocketAddr::from((iface.addr, cfg.windows.smb_port));
+        drop(
+            std::net::TcpListener::bind(smb_addr)
+                .map_err(|e| format!("SMB bind {smb_addr}: {e}"))?,
+        );
+        let smb_password =
+            bootyard::smb::password(&cfg.state_dir).map_err(|e| format!("SMB password: {e}"))?;
+
+        let (ftx, fatal) = tokio::sync::mpsc::channel(4);
+        let mut tasks = Vec::new();
+        let mut spawn = |name: &'static str,
+                         f: std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<(), String>> + Send>,
+        >| {
+            let ftx = ftx.clone();
+            tasks.push(tokio::spawn(async move {
+                if let Err(e) = f.await {
+                    let _ = ftx.send(format!("{name}: {e}")).await;
+                }
+            }));
+        };
+
+        let s = shared.clone();
+        spawn(
+            "DHCP",
+            Box::pin(async move { dhcp::run(s, dhcp_socks).await.map_err(|e| e.to_string()) }),
+        );
+
+        let s = shared.clone();
+        let resolve: tftp::Resolver =
+            Arc::new(move |p: &str, ip: Ipv4Addr| boot::tftp_file(&s, p, ip));
+        let topts = cfg.tftp.clone();
+        spawn(
+            "TFTP",
+            Box::pin(async move {
+                tftp::serve(tftp_sock, iface.addr, resolve, topts)
+                    .await
+                    .map_err(|e| e.to_string())
+            }),
+        );
+
         let app = http::router(shared.clone()).into_make_service_with_connect_info::<SocketAddr>();
         // A client that stalls before sending its request headers is
         // dropped after 30 s.
@@ -157,47 +283,49 @@ fn serve(path: PathBuf) -> Result<(), String> {
             .map_err(|e| format!("HTTP {http_addr}: {e}"))?
             .http1_only();
         bootyard::web::timeouts(http_server.http_builder());
-        let http_task = async move { http_server.serve(app).await };
+        spawn(
+            "HTTP",
+            Box::pin(async move { http_server.serve(app).await.map_err(|e| e.to_string()) }),
+        );
 
-        let nbd_addr = SocketAddr::from((iface.addr, shared.cfg.nbd_port));
-        let nbd_listener = tokio::net::TcpListener::bind(nbd_addr)
-            .await
-            .map_err(|e| format!("NBD bind {nbd_addr}: {e}"))?;
-        let nbd_task = bootyard::nbd::serve(nbd_listener, Arc::new(NbdExports(shared.clone())));
+        let exports = Arc::new(NbdExports(shared.clone()));
+        spawn(
+            "NBD",
+            Box::pin(async move {
+                bootyard::nbd::serve(nbd_listener, exports)
+                    .await
+                    .map_err(|e| e.to_string())
+            }),
+        );
 
-        let smb_password = bootyard::smb::password(&shared.cfg.state_dir)
-            .map_err(|e| format!("SMB password: {e}"))?;
-        let smb_dir = shared.cfg.iso_dir.clone();
-        let smb_port = shared.cfg.windows.smb_port;
-        // SMB (Windows) and the admin UI are not needed to boot Linux images:
-        // if they fail (a port already taken), log it and keep booting.
-        let smb_ip = iface.addr;
-        let smb_task = async move {
-            if let Err(e) = bootyard::smb::serve(&smb_dir, smb_ip, smb_port, &smb_password).await {
-                tracing::error!("SMB share stopped, Windows images can't start Setup: {e}");
-            }
-            std::future::pending::<()>().await
-        };
+        // SMB (Windows) is not needed to boot Linux images: if it stops,
+        // log it and keep booting.
+        let smb_dir = cfg.iso_dir.clone();
+        let smb_port = cfg.windows.smb_port;
+        spawn(
+            "SMB",
+            Box::pin(async move {
+                if let Err(e) =
+                    bootyard::smb::serve(&smb_dir, iface.addr, smb_port, &smb_password).await
+                {
+                    tracing::error!("SMB share stopped, Windows images can't start Setup: {e}");
+                }
+                Ok(())
+            }),
+        );
+        drop(spawn);
+        Ok(Services { tasks, fatal })
+    }
 
-        let ui = bootyard::web::serve(shared.clone(), store);
-        let ui_task = async move {
-            if let Err(e) = ui.await {
-                tracing::error!("admin UI stopped (booting continues): {e}");
-            }
-            std::future::pending::<()>().await
-        };
-
-        let dhcp_task = dhcp::run(shared.clone());
-        tokio::select! {
-            r = dhcp_task => r.map_err(|e| format!("DHCP: {e}")),
-            r = tftp_task => r.map_err(|e| format!("TFTP: {e}")),
-            r = http_task => r.map_err(|e| format!("HTTP: {e}")),
-            r = nbd_task => r.map_err(|e| format!("NBD: {e}")),
-            _ = smb_task => Ok(()),
-            _ = ui_task => Ok(()),
-            _ = tokio::signal::ctrl_c() => { tracing::info!("stopping"); Ok(()) }
+    /// Stops the services and waits until their sockets are closed.
+    async fn stop(&mut self) {
+        for t in &self.tasks {
+            t.abort();
         }
-    })
+        for t in self.tasks.drain(..) {
+            let _ = t.await;
+        }
+    }
 }
 
 /// NBD exports: the library's images, with attach events.
@@ -205,11 +333,11 @@ struct NbdExports(Arc<Shared>);
 
 impl bootyard::nbd::Exports for NbdExports {
     fn get(&self, name: &str) -> Option<bootyard::nbd::Export> {
-        bootyard::nbd::Exports::get(&*self.0.library, name)
+        bootyard::nbd::Exports::get(&*self.0.library(), name)
     }
 
     fn names(&self) -> Vec<String> {
-        bootyard::nbd::Exports::names(&*self.0.library)
+        bootyard::nbd::Exports::names(&*self.0.library())
     }
 
     fn attached(&self, peer: SocketAddr, name: &str) {

@@ -7,11 +7,11 @@ use axum::http::{HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 
 use super::auth::{self, SESSION_COOKIE};
-use super::views::{self, AuditRow, LoginPage, SettingsPage, SetupPage};
+use super::views::{self, LoginPage, SetupPage};
 use super::{Authed, ClientIp, PreLogin, Shared, field, form_pairs, server_error};
 use crate::store::{self, StoreError};
 
-fn valid_username(u: &str) -> bool {
+pub(crate) fn valid_username(u: &str) -> bool {
     !u.is_empty()
         && u.len() <= 64
         && u.bytes()
@@ -190,11 +190,12 @@ pub async fn login_submit(
 fn start_session(st: &Shared, admin_id: i64, to: &str) -> Response {
     let token = auth::random_token();
     let csrf = auth::random_token();
+    let ttl = i64::from(st.boot.cfg().ui.session_hours) * 3600;
     if let Err(e) = st.store.create_session(
         &auth::session_hash(&token),
         admin_id,
         &csrf,
-        store::now() + auth::SESSION_TTL_SECS,
+        store::now() + ttl,
     ) {
         return server_error(e);
     }
@@ -202,7 +203,7 @@ fn start_session(st: &Shared, admin_id: i64, to: &str) -> Response {
     if let Ok(v) = HeaderValue::from_str(&auth::set_cookie(
         SESSION_COOKIE,
         &token,
-        auth::SESSION_TTL_SECS,
+        ttl,
         st.secure_cookies,
     )) {
         resp.headers_mut().append(header::SET_COOKIE, v);
@@ -224,72 +225,10 @@ pub async fn logout(State(st): State<Shared>, Extension(sess): Extension<Authed>
     clear_session_cookie(&st, Redirect::to("/login").into_response())
 }
 
-fn settings_view(st: &Shared, sess: &Authed, error: Option<String>) -> Response {
-    let audit = match st.store.recent_audit(200) {
-        Ok(r) => r,
-        Err(e) => return server_error(e),
-    };
-    let cfg = &st.boot.cfg;
-    let status = if error.is_some() {
-        StatusCode::UNPROCESSABLE_ENTITY
-    } else {
-        StatusCode::OK
-    };
-    let menu_default = if cfg.menu.default == "local" {
-        "boot from disk".to_string()
-    } else {
-        cfg.menu.default.clone()
-    };
-    let config = vec![
-        (
-            "Interface",
-            format!("{} ({})", cfg.interface, st.boot.iface.addr),
-        ),
-        ("DHCP mode", format!("{:?}", cfg.dhcp.mode).to_lowercase()),
-        ("Boot HTTP port", cfg.http_port.to_string()),
-        ("NBD port", cfg.nbd_port.to_string()),
-        ("SMB port", cfg.windows.smb_port.to_string()),
-        (
-            "Admin UI",
-            format!(
-                "{}://{}",
-                if cfg.ui.insecure_http {
-                    "http"
-                } else {
-                    "https"
-                },
-                cfg.ui.listen
-            ),
-        ),
-        ("ISO folder", cfg.iso_dir.display().to_string()),
-        ("State folder", cfg.state_dir.display().to_string()),
-        (
-            "Menu default",
-            format!("{menu_default}, after {} s", cfg.menu.timeout_secs),
-        ),
-    ];
-    views::render_status(
-        status,
-        &SettingsPage {
-            l: views::Layout::new(st, sess, "settings"),
-            error,
-            config,
-            audit: audit
-                .into_iter()
-                .map(|e| AuditRow {
-                    at: views::fmt_time(e.at),
-                    actor: e.actor,
-                    action: e.action,
-                    target: e.target,
-                    ip: e.ip,
-                })
-                .collect(),
-        },
-    )
-}
-
-pub async fn settings(State(st): State<Shared>, Extension(sess): Extension<Authed>) -> Response {
-    settings_view(&st, &sess, None)
+/// Password form errors go back to Settings › Access.
+fn settings_error(st: &Shared, sess: &Authed, e: String) -> Response {
+    st.set_flash(sess, super::Flash::bad(e));
+    Redirect::to("/settings/access").into_response()
 }
 
 pub async fn change_password(
@@ -308,15 +247,15 @@ pub async fn change_password(
         .await
         .unwrap_or(false)
     {
-        return settings_view(&st, &sess, Some("The current password is wrong.".into()));
+        return settings_error(&st, &sess, "The current password is wrong.".into());
     }
     if field(&p, "password") != field(&p, "password2") {
-        return settings_view(&st, &sess, Some("The new passwords don't match.".into()));
+        return settings_error(&st, &sess, "The new passwords don't match.".into());
     }
     let pw = field(&p, "password").to_owned();
     let new_hash = match auth::kdf(move || auth::hash_password(&pw)).await {
         Ok(Ok(h)) => h,
-        Ok(Err(e)) => return settings_view(&st, &sess, Some(e.to_string())),
+        Ok(Err(e)) => return settings_error(&st, &sess, e.to_string()),
         Err(e) => return server_error(e),
     };
     if let Err(e) = st.store.set_admin_password(a.id, &new_hash) {

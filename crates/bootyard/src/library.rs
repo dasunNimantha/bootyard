@@ -174,9 +174,9 @@ impl Library {
 }
 
 /// Analyses new images in the background.
-pub async fn refresh_loop(lib: Arc<Library>) {
+pub async fn refresh_loop(lib: impl Fn() -> Arc<Library>) {
     loop {
-        let l = lib.clone();
+        let l = lib();
         let _ = tokio::task::spawn_blocking(move || l.items()).await;
         tokio::time::sleep(REFRESH).await;
     }

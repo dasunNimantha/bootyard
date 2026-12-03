@@ -7,7 +7,7 @@ use serde::Deserialize;
 
 pub const DEFAULT_PATH: &str = "/etc/bootyard/config.toml";
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
     /// Network interface to serve, e.g. "eth1".
@@ -32,10 +32,48 @@ pub struct Config {
     pub windows: Windows,
     #[serde(default)]
     pub ui: Ui,
+    #[serde(default)]
+    pub tftp: Tftp,
+}
+
+/// TFTP (the first file BIOS and UEFI firmware download).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Tftp {
+    /// Seconds to wait for an ACK before resending, when the client doesn't
+    /// ask for a timeout itself.
+    #[serde(default = "default_tftp_timeout")]
+    pub timeout_secs: u64,
+    /// Resends of one block before the transfer is given up.
+    #[serde(default = "default_tftp_retries")]
+    pub retries: u32,
+    /// Largest block size granted (clients ask; 1468 fits a 1500-byte MTU).
+    #[serde(default = "default_tftp_blksize")]
+    pub max_blksize: usize,
+}
+
+impl Default for Tftp {
+    fn default() -> Self {
+        Tftp {
+            timeout_secs: default_tftp_timeout(),
+            retries: default_tftp_retries(),
+            max_blksize: default_tftp_blksize(),
+        }
+    }
+}
+
+fn default_tftp_timeout() -> u64 {
+    1
+}
+fn default_tftp_retries() -> u32 {
+    5
+}
+fn default_tftp_blksize() -> usize {
+    1468
 }
 
 /// The admin web UI.
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Ui {
     /// Address and port of the admin UI (HTTPS).
@@ -49,6 +87,74 @@ pub struct Ui {
     /// can use it (forms are still protected against cross-site requests).
     #[serde(default)]
     pub auth: bool,
+    /// Hours a login lasts (with `auth`).
+    #[serde(default = "default_session_hours")]
+    pub session_hours: u32,
+    /// Addresses or networks (CIDR) allowed to open the UI; empty: all.
+    #[serde(default)]
+    pub allow: Vec<String>,
+}
+
+impl Ui {
+    /// Whether `ip` may use the UI.
+    pub fn allows(&self, ip: std::net::IpAddr) -> bool {
+        self.allow.is_empty()
+            || self
+                .allow
+                .iter()
+                .filter_map(|c| parse_cidr(c).ok())
+                .any(|(net, len)| cidr_contains(net, len, ip))
+    }
+}
+
+fn default_session_hours() -> u32 {
+    12
+}
+
+/// `10.0.0.0/24`, `fd00::/8` or a single address.
+pub fn parse_cidr(s: &str) -> Result<(std::net::IpAddr, u8), String> {
+    let (a, l) = match s.trim().split_once('/') {
+        Some((a, l)) => (a, Some(l)),
+        None => (s.trim(), None),
+    };
+    let ip: std::net::IpAddr = a.parse().map_err(|_| format!("{s}: not an address"))?;
+    let max = if ip.is_ipv4() { 32 } else { 128 };
+    let len = match l {
+        Some(l) => l
+            .parse::<u8>()
+            .ok()
+            .filter(|n| *n <= max)
+            .ok_or_else(|| format!("{s}: bad prefix length"))?,
+        None => max,
+    };
+    Ok((ip, len))
+}
+
+fn cidr_contains(net: std::net::IpAddr, len: u8, ip: std::net::IpAddr) -> bool {
+    use std::net::IpAddr::*;
+    let ip = match (net, ip) {
+        (V4(_), V6(v6)) => v6.to_ipv4_mapped().map(V4).unwrap_or(V6(v6)),
+        _ => ip,
+    };
+    match (net, ip) {
+        (V4(n), V4(i)) => {
+            let m = if len == 0 {
+                0
+            } else {
+                u32::MAX << (32 - u32::from(len))
+            };
+            u32::from(n) & m == u32::from(i) & m
+        }
+        (V6(n), V6(i)) => {
+            let m = if len == 0 {
+                0
+            } else {
+                u128::MAX << (128 - u32::from(len))
+            };
+            u128::from(n) & m == u128::from(i) & m
+        }
+        _ => false,
+    }
 }
 
 impl Default for Ui {
@@ -57,6 +163,8 @@ impl Default for Ui {
             listen: default_ui_listen(),
             insecure_http: false,
             auth: false,
+            session_hours: default_session_hours(),
+            allow: Vec::new(),
         }
     }
 }
@@ -65,14 +173,21 @@ fn default_ui_listen() -> SocketAddr {
     SocketAddr::from(([0, 0, 0, 0], 8443))
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Windows {
     /// Port of the read-only SMB share Windows PE reads the ISO from.
     #[serde(default = "default_smb_port")]
     pub smb_port: u16,
-    /// Skip Windows 11's TPM, Secure Boot and RAM checks and the online
-    /// account requirement during Setup. Off unless you turn it on.
+    /// Skip Windows 11's TPM, Secure Boot and RAM checks in Setup. Off
+    /// unless you turn it on.
+    #[serde(default)]
+    pub bypass_hw: bool,
+    /// Allow setting Windows 11 up without a network / Microsoft account
+    /// (BypassNRO). Off unless you turn it on.
+    #[serde(default)]
+    pub bypass_nro: bool,
+    /// Older setting: both of the above.
     #[serde(default)]
     pub bypass_win11: bool,
     /// An answer file (autounattend.xml) for unattended Windows installs.
@@ -80,10 +195,21 @@ pub struct Windows {
     pub unattend: Option<PathBuf>,
 }
 
+impl Windows {
+    pub fn hw_bypass(&self) -> bool {
+        self.bypass_hw || self.bypass_win11
+    }
+    pub fn nro_bypass(&self) -> bool {
+        self.bypass_nro || self.bypass_win11
+    }
+}
+
 impl Default for Windows {
     fn default() -> Self {
         Windows {
             smb_port: default_smb_port(),
+            bypass_hw: false,
+            bypass_nro: false,
             bypass_win11: false,
             unattend: None,
         }
@@ -108,7 +234,7 @@ pub enum DhcpMode {
     Off,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Dhcp {
     #[serde(default)]
@@ -143,7 +269,7 @@ impl Default for Dhcp {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Menu {
     /// Seconds before the default entry boots; 0 waits forever.
@@ -215,6 +341,37 @@ impl Config {
         if !(60..=7 * 86_400).contains(&self.dhcp.lease_secs) {
             return Err("dhcp.lease_secs must be between 60 and 604800".into());
         }
+        if self.menu.timeout_secs > 3600 {
+            return Err("menu.timeout_secs: at most 3600".into());
+        }
+        if !(1..=10).contains(&self.tftp.timeout_secs) {
+            return Err("tftp.timeout_secs must be between 1 and 10".into());
+        }
+        if !(1..=20).contains(&self.tftp.retries) {
+            return Err("tftp.retries must be between 1 and 20".into());
+        }
+        if !(512..=8192).contains(&self.tftp.max_blksize) {
+            return Err("tftp.max_blksize must be between 512 and 8192".into());
+        }
+        if !(1..=24 * 30).contains(&self.ui.session_hours) {
+            return Err("ui.session_hours must be between 1 and 720".into());
+        }
+        for c in &self.ui.allow {
+            parse_cidr(c).map_err(|e| format!("ui.allow: {e}"))?;
+        }
+        let ports = [
+            ("http_port", self.http_port),
+            ("nbd_port", self.nbd_port),
+            ("windows.smb_port", self.windows.smb_port),
+        ];
+        for (i, (a, pa)) in ports.iter().enumerate() {
+            if *pa == 0 {
+                return Err(format!("{a} must not be 0"));
+            }
+            if let Some((b, _)) = ports[i + 1..].iter().find(|(_, pb)| pb == pa) {
+                return Err(format!("{a} and {b} are both {pa}"));
+            }
+        }
         Ok(())
     }
 }
@@ -252,6 +409,22 @@ mod tests {
             Config::parse("interface = \"eth1\"\n[dhcp]\nmode = \"full\"\nrange = [\"10.0.0.9\", \"10.0.0.1\"]")
                 .is_err()
         );
+    }
+
+    #[test]
+    fn ui_allow_list() {
+        let c = Config::parse(
+            "interface = \"eth0\"\n[ui]\nallow = [\"10.0.0.0/24\", \"192.168.1.5\", \"fd00::/8\"]",
+        )
+        .unwrap();
+        for ok in ["10.0.0.7", "192.168.1.5", "fd00::1", "::ffff:10.0.0.9"] {
+            assert!(c.ui.allows(ok.parse().unwrap()), "{ok}");
+        }
+        for no in ["10.0.1.7", "192.168.1.6", "fe80::1"] {
+            assert!(!c.ui.allows(no.parse().unwrap()), "{no}");
+        }
+        assert!(Config::parse("interface = \"eth0\"\n[ui]\nallow = [\"10.0.0.0/33\"]").is_err());
+        assert!(Config::parse("interface = \"eth0\"\nhttp_port = 445").is_err());
     }
 
     #[test]

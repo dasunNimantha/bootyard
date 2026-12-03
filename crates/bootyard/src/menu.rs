@@ -65,6 +65,12 @@ pub fn bootstrap(base: &str) -> String {
     )
 }
 
+/// While booting is paused in the admin UI: back to the firmware, which
+/// tries its next boot device.
+pub fn paused() -> String {
+    "#!ipxe\necho bootyard: the boot service is paused\nsleep 3\nexit\n".into()
+}
+
 /// Sent to an iPXE that isn't bootyard's pinned build (for example the
 /// old iPXE in a network card's option ROM): load ours first, so every client
 /// runs the same, current iPXE (older 32-bit builds truncate HTTP offsets

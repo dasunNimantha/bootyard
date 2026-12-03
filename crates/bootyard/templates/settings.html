@@ -1,27 +1,138 @@
 {% extends "app.html" %}
 {% block content %}
-<div class="page-head"><div><h1>Settings</h1><p class="sub">Your admin account, the configuration in use and the audit log</p></div></div>
-{% if let Some(e) = error %}<div class="callout bad mb" role="alert"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>{{ e }}</span></div>{% endif %}
+<div class="page-head"><div><h1>Settings</h1><p class="sub">Saved to <span class="mono">{{ cfg_path }}</span> and applied at once, no restart</p></div></div>
+{% if !editable %}<div class="callout warn mb" role="status"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>bootyard isn't running from a config file: settings are read-only.</span></div>{% endif %}
+<nav class="tabs card mb" aria-label="Settings sections">{% for (k, label) in tabs %}<a class="tab" href="/settings/{{ k }}"{% if *k == tab %} aria-selected="true" aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+
+{% if tab == "network" %}
+<form method="post" action="/settings/network" class="grid start">
+  <input type="hidden" name="csrf" value="{{ l.csrf }}">
+  <fieldset class="card card-pad form-grid"{% if !editable %} disabled{% endif %}>
+    <h2>Server</h2>
+    <div class="field"><label for="n-server">Server IP</label>
+      <select id="n-server" name="server">{% for c in server_ips %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
+      <span class="hint">The address machines boot from. Its network interface is the one bootyard serves.</span></div>
+    <div class="field"><span class="label">DHCP mode</span>
+      <div class="radio-cards">
+        <label class="radio-card"><input type="radio" name="mode" value="proxy"{% if dhcp_mode == "proxy" %} checked{% endif %}><span>Proxy<small>Next to your router's DHCP server: bootyard only adds the boot information.</small></span></label>
+        <label class="radio-card"><input type="radio" name="mode" value="full"{% if dhcp_mode == "full" %} checked{% endif %}><span>Full<small>bootyard hands out addresses from the pool below. Only where no other DHCP server runs.</small></span></label>
+        <label class="radio-card"><input type="radio" name="mode" value="off"{% if dhcp_mode == "off" %} checked{% endif %}><span>Off<small>Your DHCP server points machines here itself (next-server / boot file).</small></span></label>
+      </div></div>
+  </fieldset>
+  <fieldset class="card card-pad form-grid"{% if !editable %} disabled{% endif %}>
+    <h2>Address pool <span class="pill">full mode</span></h2>
+    <div class="grid two-col">
+      <div class="field"><label for="n-first">IP pool (begin)</label><input id="n-first" name="range_first" value="{{ range_first }}" placeholder="e.g. 192.168.1.200" inputmode="decimal"></div>
+      <div class="field"><label for="n-last">IP pool (end)</label><input id="n-last" name="range_last" value="{{ range_last }}" placeholder="e.g. 192.168.1.219" inputmode="decimal"></div>
+      <div class="field"><label for="n-mask">Subnet mask</label><input id="n-mask" name="netmask" value="{{ netmask }}" placeholder="{{ netmask_auto }} (the interface's)" inputmode="decimal"></div>
+      <div class="field"><label for="n-gw">Gateway</label><input id="n-gw" name="router" value="{{ router }}" placeholder="optional" inputmode="decimal"></div>
+      <div class="field"><label for="n-dns">DNS servers</label><input id="n-dns" name="dns" value="{{ dns }}" placeholder="optional, comma separated"></div>
+      <div class="field"><label for="n-domain">Domain</label><input id="n-domain" name="domain" value="{{ domain }}" placeholder="optional, e.g. lan"></div>
+      <div class="field"><label for="n-lease">Lease time (seconds)</label><input id="n-lease" name="lease_secs" value="{{ lease_secs }}" inputmode="numeric"></div>
+    </div>
+  </fieldset>
+  <fieldset class="card card-pad form-grid"{% if !editable %} disabled{% endif %}>
+    <h2>Ports and TFTP</h2>
+    <div class="grid two-col">
+      <div class="field"><label for="n-http">HTTP port</label><input id="n-http" name="http_port" value="{{ http_port }}" inputmode="numeric"><span class="hint">Boot menu, images and Windows files.</span></div>
+      <div class="field"><label for="n-nbd">NBD port</label><input id="n-nbd" name="nbd_port" value="{{ nbd_port }}" inputmode="numeric"><span class="hint">Linux live systems read their ISO from here.</span></div>
+      <div class="field"><label for="n-smb">SMB port</label><input id="n-smb" name="smb_port" value="{{ smb_port }}" inputmode="numeric"><span class="hint">Windows Setup reads its ISO from here. Windows only connects to 445.</span></div>
+      <div class="field"><label for="n-tt">TFTP timeout (seconds)</label><input id="n-tt" name="tftp_timeout" value="{{ tftp_timeout }}" inputmode="numeric"><span class="hint">Wait before resending a block, when the client doesn't choose.</span></div>
+      <div class="field"><label for="n-tr">TFTP max retransmit</label><input id="n-tr" name="tftp_retries" value="{{ tftp_retries }}" inputmode="numeric"></div>
+      <div class="field"><label for="n-tb">TFTP max block size</label><input id="n-tb" name="tftp_blksize" value="{{ tftp_blksize }}" inputmode="numeric"><span class="hint">1468 fits a normal 1500-byte network.</span></div>
+    </div>
+    <p class="hint">Changing the server address, DHCP or ports restarts the boot services: machines in the middle of booting may have to start over.</p>
+    <div><button class="btn primary" type="submit"{% if !editable %} disabled{% endif %}>Save</button></div>
+  </fieldset>
+</form>
+{% endif %}
+
+{% if tab == "boot" %}
+<form method="post" action="/settings/boot" class="card card-pad form-grid">
+  <input type="hidden" name="csrf" value="{{ l.csrf }}">
+  <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
+    <h2>Boot menu</h2>
+    <div class="field"><label for="b-def">Default image</label>
+      <select id="b-def" name="default">{% for c in defaults %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
+      <span class="hint">Starts when nobody picks an entry. A machine's own default (Machines page) wins over this.</span></div>
+    <div class="field"><label for="b-to">Timeout (seconds)</label><input id="b-to" name="timeout_secs" value="{{ timeout_secs }}" inputmode="numeric"><span class="hint">0 waits until someone picks an entry.</span></div>
+    <div><button class="btn primary" type="submit">Save</button></div>
+  </fieldset>
+</form>
+{% endif %}
+
+{% if tab == "windows" %}
 <div class="grid two-col">
-  <div class="card card-pad form-grid">
-    <h2>Configuration</h2>
-    <dl class="kv small">{% for (k, v) in config %}<dt>{{ k }}</dt><dd class="mono">{{ v }}</dd>{% endfor %}</dl>
-    <p class="hint">Change these in <code>/etc/bootyard/config.toml</code> and restart bootyard.</p>
-  </div>
-  {% if l.auth %}<form method="post" action="/settings/password" class="card card-pad form-grid">
+  <form method="post" action="/settings/windows" class="card card-pad form-grid">
     <input type="hidden" name="csrf" value="{{ l.csrf }}">
-    <h2>Password</h2>
-    <div class="field"><label for="pw-c">Current password</label><input id="pw-c" type="password" name="current" required autocomplete="current-password"></div>
-    <div class="field"><label for="pw-n">New password</label><input id="pw-n" type="password" name="password" required minlength="12" autocomplete="new-password"></div>
-    <div class="field"><label for="pw-n2">Repeat new password</label><input id="pw-n2" type="password" name="password2" required minlength="12" autocomplete="new-password"><span class="hint">You'll be signed out everywhere.</span></div>
-    <div><button class="btn primary" type="submit">Change password</button></div>
-  </form>{% else %}<div class="card card-pad form-grid">
-    <h2>Sign-in</h2>
-    <p class="hint">Off: anyone who can reach this page can use it. To require an admin login, set <code>auth = true</code> under <code>[ui]</code> in <code>/etc/bootyard/config.toml</code> and restart bootyard.</p>
-  </div>{% endif %}
+    <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
+      <h2>Windows Setup</h2>
+      <div class="toggles one">
+        <label class="toggle"><input type="checkbox" name="bypass_hw"{% if bypass_hw %} checked{% endif %}><span class="t">Bypass hardware check<small>Windows 11 installs without TPM 2.0, Secure Boot or 4 GB of RAM.</small></span></label>
+        <label class="toggle"><input type="checkbox" name="bypass_nro"{% if bypass_nro %} checked{% endif %}><span class="t">Bypass NRO<small>Windows 11 can be set up without a network connection or Microsoft account. Not used when an answer file is set.</small></span></label>
+      </div>
+      <div class="field"><label for="w-ans">Answer file (unattended install)</label>
+        <select id="w-ans" name="answer">{% for c in answers %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
+        <span class="hint">Given to Setup as autounattend.xml. Every machine that boots Windows can download it: don't put passwords you care about in it.</span></div>
+      <div><button class="btn primary" type="submit">Save</button></div>
+    </fieldset>
+  </form>
+  <div class="grid start">
+    <form method="post" action="/settings/windows/answer" class="card card-pad form-grid">
+      <input type="hidden" name="csrf" value="{{ l.csrf }}">
+      <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
+        <h2>Add an answer file</h2>
+        <div class="field"><label for="a-file">File</label><input id="a-file" type="file" accept=".xml,text/xml" data-file-to="a-content" data-name-to="a-name"></div>
+        <div class="field"><label for="a-name">Name</label><input id="a-name" name="name" placeholder="autounattend.xml" maxlength="64" required></div>
+        <div class="field"><label for="a-content">Content</label><textarea id="a-content" name="content" rows="6" class="mono small" placeholder="Pick a file above, or paste the XML" required></textarea></div>
+        <div><button class="btn" type="submit">Save file</button></div>
+      </fieldset>
+    </form>
+    {% if !answer_files.is_empty() %}<div class="card">
+      <div class="card-head"><h2>Answer files</h2></div>
+      <ul class="list">{% for f in answer_files %}<li class="list-item"><span class="mono small">{{ f }}</span>
+        <form method="post" action="/settings/windows/answer/delete" hx-post="/settings/windows/answer/delete" hx-confirm="Delete {{ f }}?"><input type="hidden" name="csrf" value="{{ l.csrf }}"><input type="hidden" name="name" value="{{ f }}"><button class="btn ghost danger" type="submit"{% if !editable %} disabled{% endif %}>Delete</button></form></li>{% endfor %}</ul>
+    </div>{% endif %}
+  </div>
 </div>
-<div class="card mt">
-  <div class="card-head"><h2>Audit log</h2></div>
+{% endif %}
+
+{% if tab == "access" %}
+<div class="grid two-col">
+  <form method="post" action="/settings/access" class="card card-pad form-grid">
+    <input type="hidden" name="csrf" value="{{ l.csrf }}">
+    <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
+      <h2>Admin UI</h2>
+      <div class="toggles one"><label class="toggle"><input type="checkbox" name="auth"{% if auth %} checked{% endif %}><span class="t">Login required<small>Off: anyone who can reach this page can use it.</small></span></label></div>
+      {% if !has_admin %}<div class="callout info"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#alert"></use></svg><span>To turn the login on, create the admin account:</span></div>
+      <div class="field"><label for="ac-u">Username</label><input id="ac-u" name="username" value="admin" maxlength="64" autocomplete="username"></div>
+      <div class="field"><label for="ac-p">Password</label><input id="ac-p" type="password" name="password" minlength="12" autocomplete="new-password"><span class="hint">At least 12 characters.</span></div>
+      <div class="field"><label for="ac-p2">Repeat password</label><input id="ac-p2" type="password" name="password2" minlength="12" autocomplete="new-password"></div>{% endif %}
+      <div class="field"><label for="ac-h">Session length (hours)</label><input id="ac-h" name="session_hours" value="{{ session_hours }}" inputmode="numeric"></div>
+      <div class="field"><label for="ac-allow">Allowed addresses</label><textarea id="ac-allow" name="allow" rows="4" class="mono small" placeholder="Everyone. One address or network per line, e.g. 192.168.1.0/24">{{ allow }}</textarea><span class="hint">Only these can open the admin UI. Your address is {{ my_ip }}.</span></div>
+      <div><button class="btn primary" type="submit">Save</button></div>
+    </fieldset>
+  </form>
+  <div class="grid start">
+    {% if l.auth %}<form method="post" action="/settings/password" class="card card-pad form-grid">
+      <input type="hidden" name="csrf" value="{{ l.csrf }}">
+      <h2>Password</h2>
+      <div class="field"><label for="pw-c">Current password</label><input id="pw-c" type="password" name="current" required autocomplete="current-password"></div>
+      <div class="field"><label for="pw-n">New password</label><input id="pw-n" type="password" name="password" required minlength="12" autocomplete="new-password"></div>
+      <div class="field"><label for="pw-n2">Repeat new password</label><input id="pw-n2" type="password" name="password2" required minlength="12" autocomplete="new-password"><span class="hint">You'll be signed out everywhere.</span></div>
+      <div><button class="btn" type="submit">Change password</button></div>
+    </form>{% endif %}
+    <div class="card card-pad form-grid">
+      <h2>Set in the file only</h2>
+      <dl class="kv small">{% for (k, v) in file_only %}<dt>{{ k }}</dt><dd class="mono">{{ v }}</dd>{% endfor %}</dl>
+      <p class="hint">These can't be changed here (they could expose other folders or lock you out). Edit <code>{{ cfg_path }}</code> and restart bootyard.</p>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+{% if tab == "audit" %}
+<div class="card">
   {% if audit.is_empty() %}<p class="card-pad muted small">Nothing yet.</p>{% else %}
   <div class="table-wrap"><table class="stack">
     <thead><tr><th>When</th><th>Who</th><th>What</th><th>On</th><th>From</th></tr></thead>
@@ -29,4 +140,5 @@
   </table></div>
   {% endif %}
 </div>
+{% endif %}
 {% endblock %}

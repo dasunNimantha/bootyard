@@ -16,23 +16,36 @@ use leases::Pool;
 use logic::{Ctx, Port};
 use wire::Request;
 
-pub async fn run(shared: Arc<Shared>) -> std::io::Result<()> {
-    let mode = shared.cfg.dhcp.mode;
-    if mode == DhcpMode::Off {
+/// The DHCP (67) and proxyDHCP (4011) sockets, or None when DHCP is off.
+pub type Sockets = Option<(PktSocket, PktSocket)>;
+
+/// Binds the DHCP sockets for the current mode (separately from [`run`], so
+/// a port that is taken shows up before anything is switched over).
+pub fn bind(shared: &Shared) -> std::io::Result<Sockets> {
+    if shared.cfg().dhcp.mode == DhcpMode::Off {
+        return Ok(None);
+    }
+    let dhcp = PktSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 67))?;
+    let pxe = PktSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 4011))?;
+    Ok(Some((dhcp, pxe)))
+}
+
+pub async fn run(shared: Arc<Shared>, sockets: Sockets) -> std::io::Result<()> {
+    let cfg = shared.cfg();
+    let mode = cfg.dhcp.mode;
+    let Some((dhcp, pxe)) = sockets else {
         tracing::info!("DHCP off: the network's DHCP server must point PXE clients here");
         return std::future::pending().await;
-    }
-    let pool = match (mode, shared.cfg.dhcp.range) {
+    };
+    let pool = match (mode, cfg.dhcp.range) {
         (DhcpMode::Full, Some(range)) => Some(Arc::new(Mutex::new(Pool::new(
             range,
-            shared.iface.addr,
-            Some(shared.cfg.state_dir.join("leases.json")),
+            shared.iface().addr,
+            Some(cfg.state_dir.join("leases.json")),
         )))),
         _ => None,
     };
-    let dhcp = PktSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 67))?;
-    let pxe = PktSocket::bind(SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 4011))?;
-    tracing::info!(?mode, addr = %shared.iface.addr, "DHCP listening on 67 and 4011");
+    tracing::info!(?mode, addr = %shared.iface().addr, "DHCP listening on 67 and 4011");
     let a = serve(shared.clone(), dhcp, Port::Dhcp, pool.clone());
     let b = serve(shared, pxe, Port::Pxe, pool);
     tokio::try_join!(a, b)?;
@@ -54,12 +67,19 @@ async fn serve(
                 continue;
             }
         };
-        if rx.ifindex != 0 && rx.ifindex != shared.iface.index {
+        if rx.ifindex != 0 && rx.ifindex != shared.iface().index {
             continue;
         }
-        let Some(req) = Request::parse(&buf[..rx.len]) else {
+        let Some(mut req) = Request::parse(&buf[..rx.len]) else {
             continue;
         };
+        // Paused: PXE clients are answered like any other DHCP client (an
+        // address in full mode, nothing otherwise), so they boot from disk.
+        if (req.is_pxe() || req.is_ipxe) && !shared.may_boot() {
+            req.vendor_class = None;
+            req.is_ipxe = false;
+            req.arch = None;
+        }
         if req.htype != 1 {
             continue;
         }
@@ -67,23 +87,23 @@ async fn serve(
         // those whose relay is not on our own subnet with a pool (full mode
         // serves one subnet).
         if !req.giaddr.is_unspecified()
-            && shared.cfg.dhcp.mode == DhcpMode::Full
-            && !shared.iface.contains(req.giaddr)
+            && shared.cfg().dhcp.mode == DhcpMode::Full
+            && !shared.iface().contains(req.giaddr)
         {
             continue;
         }
         // Replies to relayed requests go to giaddr: accept only a unicast
         // relay that sent the request itself or sits on our subnet, so a
         // forged giaddr can't aim our replies at an arbitrary host.
-        if !req.giaddr.is_unspecified() && !relay_ok(req.giaddr, *rx.from.ip(), &shared.iface) {
+        if !req.giaddr.is_unspecified() && !relay_ok(req.giaddr, *rx.from.ip(), &shared.iface()) {
             continue;
         }
         let ctx = Ctx {
-            mode: shared.cfg.dhcp.mode,
-            server: shared.iface.addr,
-            netmask: shared.iface.netmask,
-            dhcp: &shared.cfg.dhcp,
-            http_port: shared.cfg.http_port,
+            mode: shared.cfg().dhcp.mode,
+            server: shared.iface().addr,
+            netmask: shared.iface().netmask,
+            dhcp: &shared.cfg().dhcp,
+            http_port: shared.cfg().http_port,
         };
         let reply = {
             let mut guard = pool
@@ -107,7 +127,7 @@ async fn serve(
             SocketAddrV4::new(Ipv4Addr::BROADCAST, 68)
         };
         if let Err(e) = sock
-            .send_via(&bytes, dest, shared.iface.index, shared.iface.addr)
+            .send_via(&bytes, dest, shared.iface().index, shared.iface().addr)
             .await
         {
             tracing::warn!(%dest, "DHCP send: {e}");
@@ -121,7 +141,7 @@ async fn serve(
         // repeat it), the OFFER in proxy mode (there is no ACK from us).
         let record = match (port, kind) {
             (Port::Pxe, _) => true,
-            (_, MessageType::Offer) => shared.cfg.dhcp.mode == DhcpMode::Proxy,
+            (_, MessageType::Offer) => shared.cfg().dhcp.mode == DhcpMode::Proxy,
             (_, MessageType::Ack | MessageType::Nak) => true,
             _ => false,
         };

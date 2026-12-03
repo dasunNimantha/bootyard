@@ -5,9 +5,8 @@
   <aside class="side" aria-label="Main">
     <a class="brand" href="/"><span class="mark"><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#logo"></use></svg></span>bootyard</a>
     <nav class="nav">
-      <a href="/"{% if l.active == "dashboard" %} aria-current="page"{% endif %}><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#dashboard"></use></svg> Dashboard</a>
+      <a href="/"{% if l.active == "dashboard" %} aria-current="page"{% endif %}><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#dashboard"></use></svg> Home</a>
       <a href="/images"{% if l.active == "images" %} aria-current="page"{% endif %}><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#disc"></use></svg> Images</a>
-      <a href="/machines"{% if l.active == "machines" %} aria-current="page"{% endif %}><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#monitor"></use></svg> Machines</a>
       <a href="/events"{% if l.active == "events" %} aria-current="page"{% endif %}><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#activity"></use></svg> Boot events</a>
       <a href="/settings"{% if l.active == "settings" %} aria-current="page"{% endif %}><svg class="i" aria-hidden="true"><use href="/assets/icons.svg#settings"></use></svg> Settings</a>
     </nav>

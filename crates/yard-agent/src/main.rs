@@ -252,7 +252,9 @@ fn main() {
         }
         std::thread::sleep(Duration::from_secs(1));
     }
-    if get("bypass_win11") == "1" {
+    // Older bootyard versions send bypass_win11 for both.
+    let both = get("bypass_win11") == "1";
+    if both || get("bypass_hw") == "1" {
         let key = "HKLM\\SYSTEM\\Setup\\LabConfig";
         for v in ["BypassTPMCheck", "BypassSecureBootCheck", "BypassRAMCheck"] {
             win::run(
@@ -260,22 +262,9 @@ fn main() {
                 &["add", key, "/v", v, "/t", "REG_DWORD", "/d", "1", "/f"],
             );
         }
-        win::run(
-            "reg",
-            &[
-                "add",
-                "HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\OOBE",
-                "/v",
-                "BypassNRO",
-                "/t",
-                "REG_DWORD",
-                "/d",
-                "1",
-                "/f",
-            ],
-        );
-        log("yard-agent: Windows 11 requirement checks bypassed (configured)");
+        log("yard-agent: Windows 11 hardware checks bypassed (configured)");
     }
+    let nro = both || get("bypass_nro") == "1";
     match drive {
         Some(d) => {
             log(&format!("yard-agent: running {d}\\setup.exe"));
@@ -285,6 +274,20 @@ fn main() {
             if std::path::Path::new(&answer).exists() {
                 log("yard-agent: unattended install (answer file from bootyard)");
                 setup.arg(format!("/unattend:{answer}"));
+            } else if nro {
+                // BypassNRO must be set in the installed system: a minimal
+                // answer file sets it in the specialize pass; Setup's own
+                // screens stay as they are.
+                let f = "X:\\bootyard-nro.xml";
+                match std::fs::write(f, nro_answer_file()) {
+                    Ok(()) => {
+                        log(
+                            "yard-agent: Windows 11 network/account requirement bypassed (configured)",
+                        );
+                        setup.arg(format!("/unattend:{f}"));
+                    }
+                    Err(e) => log(&format!("yard-agent: could not write {f}: {e}")),
+                }
             }
             let _ = setup.status();
             event("setup-exit", &d);
@@ -295,6 +298,31 @@ fn main() {
             let _ = std::process::Command::new("cmd.exe").status();
         }
     }
+}
+
+/// An answer file that only sets BypassNRO in the installed Windows.
+fn nro_answer_file() -> String {
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm64"
+    } else {
+        "amd64"
+    };
+    format!(
+        r#"<?xml version="1.0" encoding="utf-8"?>
+<unattend xmlns="urn:schemas-microsoft-com:unattend" xmlns:wcm="http://schemas.microsoft.com/WMIConfig/2002/State">
+  <settings pass="specialize">
+    <component name="Microsoft-Windows-Deployment" processorArchitecture="{arch}" publicKeyToken="31bf3856ad364e35" language="neutral" versionScope="nonSxS">
+      <RunSynchronous>
+        <RunSynchronousCommand wcm:action="add">
+          <Order>1</Order>
+          <Path>reg add HKLM\SOFTWARE\Microsoft\Windows\CurrentVersion\OOBE /v BypassNRO /t REG_DWORD /d 1 /f</Path>
+        </RunSynchronousCommand>
+      </RunSynchronous>
+    </component>
+  </settings>
+</unattend>
+"#
+    )
 }
 
 #[cfg(not(windows))]
@@ -314,6 +342,13 @@ mod tests {
         assert_eq!(c["server"], "10.99.0.1");
         assert_eq!(c["share"], "isos");
         assert_eq!(c["image"], "Win/a b.iso");
+    }
+
+    #[test]
+    fn nro_file() {
+        let x = nro_answer_file();
+        assert!(x.contains(r"CurrentVersion\OOBE /v BypassNRO"));
+        assert!(x.contains(r#"pass="specialize""#));
     }
 
     #[test]

@@ -22,7 +22,7 @@ impl Layout {
     pub fn new(st: &super::AppState, sess: &Authed, active: &'static str) -> Self {
         Self {
             title: match active {
-                "dashboard" => "Dashboard",
+                "dashboard" => "Home",
                 "images" => "Images",
                 "machines" => "Machines",
                 "events" => "Boot events",
@@ -39,7 +39,7 @@ impl Layout {
                 .to_string(),
             csrf: sess.session.csrf.clone(),
             active,
-            auth: st.boot.cfg.ui.auth,
+            auth: st.boot.cfg().ui.auth,
             flash: st.take_flash(sess),
             version: env!("CARGO_PKG_VERSION"),
         }
@@ -93,6 +93,14 @@ pub struct EventView {
 #[template(path = "live.html", whitespace = "minimize")]
 pub struct LiveFragment {
     pub events: Vec<EventView>,
+    pub page: i64,
+    pub pages: i64,
+}
+
+#[derive(Template)]
+#[template(path = "machines_table.html", whitespace = "minimize")]
+pub struct MachinesFragment {
+    pub rows: Vec<MachineRow>,
 }
 
 #[derive(Template)]
@@ -105,7 +113,13 @@ pub struct DashboardPage {
     pub machines_today: i64,
     pub machines_total: usize,
     pub default_image: String,
-    pub events: Vec<EventView>,
+    pub paused: bool,
+    /// Rendered `MachinesFragment` and `LiveFragment` (also served alone
+    /// for polling).
+    pub machines_html: String,
+    pub live_html: String,
+    /// Server IP, NIC, mask, DHCP mode and so on.
+    pub server: Vec<(&'static str, String)>,
 }
 
 pub struct ImageRow {
@@ -139,14 +153,6 @@ pub struct MachineRow {
     pub last_seen: String,
     pub last_stage: String,
     pub default_image: String,
-}
-
-#[derive(Template)]
-#[template(path = "machines.html", whitespace = "minimize")]
-pub struct MachinesPage {
-    pub l: Layout,
-    pub rows: Vec<MachineRow>,
-    pub global_default: String,
 }
 
 pub struct Choice {
@@ -193,15 +199,6 @@ pub struct AuditRow {
     pub action: String,
     pub target: String,
     pub ip: String,
-}
-
-#[derive(Template)]
-#[template(path = "settings.html", whitespace = "minimize")]
-pub struct SettingsPage {
-    pub l: Layout,
-    pub error: Option<String>,
-    pub config: Vec<(&'static str, String)>,
-    pub audit: Vec<AuditRow>,
 }
 
 /// `YYYY-MM-DD HH:MM:SS UTC`.

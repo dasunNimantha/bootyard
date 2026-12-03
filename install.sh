@@ -12,7 +12,8 @@
 #   sh install.sh --uninstall [--purge]
 #
 # bootyard runs as the `bootyard` user with one privilege: binding ports
-# below 1024. An existing /etc/bootyard/config.toml is never overwritten.
+# below 1024. An existing /etc/bootyard/config.toml is never overwritten
+# (the admin UI edits it).
 set -eu
 
 REPO="dasunNimantha/bootyard"
@@ -131,7 +132,9 @@ if ! id "$USER_NAME" >/dev/null 2>&1; then
 	fi
 fi
 install -d -m 0700 -o "$USER_NAME" -g "$USER_NAME" "$STATE"
-install -d -m 0750 -o root -g "$USER_NAME" "$ETC"
+# The admin UI saves settings here.
+install -d -m 0750 -o "$USER_NAME" -g "$USER_NAME" "$ETC"
+chown "$USER_NAME":"$USER_NAME" "$ETC"
 if [ -z "$iface" ]; then
 	iface=$(ip -4 route show default 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p' | head -n1)
 	[ -n "$iface" ] || iface=$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $2; exit}')
@@ -156,7 +159,7 @@ if [ ! -f "$ETC/config.toml" ]; then
 else
 	say "keeping the existing $ETC/config.toml"
 fi
-chown root:"$USER_NAME" "$ETC/config.toml"
+chown "$USER_NAME":"$USER_NAME" "$ETC/config.toml"
 chmod 0640 "$ETC/config.toml"
 if [ ! -d "$iso_dir" ]; then
 	install -d -m 0755 "$iso_dir"

@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use askama::Template;
 use axum::Extension;
 use axum::body::Bytes;
 use axum::extract::{Path, Query, State};
@@ -12,20 +13,20 @@ use axum::response::{IntoResponse, Response};
 
 use super::views::{
     self, Choice, DashboardPage, EventView, EventsPage, ImageRow, ImagesPage, Layout, LiveFragment,
-    MachinePage, MachineRow, MachinesPage,
+    MachinePage, MachineRow, MachinesFragment,
 };
 use super::{Authed, ClientIp, Flash, Shared, field, form_pairs, go, server_error};
 use crate::library::{Item, Status};
 use crate::state::{mac_str, parse_mac};
 use crate::store::{EventRow, Machine};
 
-const LIVE_EVENTS: i64 = 20;
+const LIVE_EVENTS: i64 = 10;
 const PAGE_EVENTS: i64 = 50;
 const MAX_NAME: usize = 64;
 const MAX_NOTE: usize = 500;
 
-async fn library_items(st: &Shared) -> Vec<Item> {
-    let lib = st.boot.library.clone();
+pub(super) async fn library_items(st: &Shared) -> Vec<Item> {
+    let lib = st.boot.library().clone();
     tokio::task::spawn_blocking(move || lib.items())
         .await
         .unwrap_or_default()
@@ -94,14 +95,15 @@ pub async fn dashboard(State(st): State<Shared>, Extension(sess): Extension<Auth
     let items = library_items(&st).await;
     let count = |f: fn(&Status) -> bool| items.iter().filter(|i| f(&i.status)).count();
     let since = crate::store::now() - 86_400;
-    let (events, today, total) = match (
-        recent_events(&st, None, LIVE_EVENTS, 0),
+    let (live, today, rows) = match (
+        live_fragment(&st, 1),
         st.store.machines_seen_since(since),
-        st.store.machines(),
+        machine_rows(&st),
     ) {
-        (Ok(e), Ok(t), Ok(m)) => (e, t, m.len()),
+        (Ok(e), Ok(t), Ok(m)) => (e, t, m),
         (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return server_error(e),
     };
+    let total = rows.len();
     views::render(&DashboardPage {
         l: Layout::new(&st, &sess, "dashboard"),
         ready: count(|s| matches!(s, Status::Ready(_))),
@@ -109,15 +111,94 @@ pub async fn dashboard(State(st): State<Shared>, Extension(sess): Extension<Auth
         failed: count(|s| matches!(s, Status::Failed(_))),
         machines_today: today,
         machines_total: total,
-        default_image: default_label(&st.boot.cfg.menu.default),
-        events,
+        default_image: default_label(&st.boot.cfg().menu.default),
+        paused: st.boot.paused(),
+        machines_html: match (MachinesFragment { rows }).render() {
+            Ok(h) => h,
+            Err(e) => return server_error(e),
+        },
+        live_html: match live.render() {
+            Ok(h) => h,
+            Err(e) => return server_error(e),
+        },
+        server: server_summary(&st),
     })
 }
 
-/// The live boots panel (polled by the dashboard every 2 s).
-pub async fn live(State(st): State<Shared>) -> Response {
-    match recent_events(&st, None, LIVE_EVENTS, 0) {
-        Ok(events) => views::render(&LiveFragment { events }),
+fn server_summary(st: &Shared) -> Vec<(&'static str, String)> {
+    let cfg = st.boot.cfg();
+    let iface = st.boot.iface();
+    let opt = |a: Option<std::net::Ipv4Addr>| a.map_or("—".to_string(), |a| a.to_string());
+    let mut v = vec![
+        ("Server IP", iface.addr.to_string()),
+        ("NIC", cfg.interface.clone()),
+        (
+            "Subnet mask",
+            cfg.dhcp.netmask.unwrap_or(iface.netmask).to_string(),
+        ),
+        (
+            "DHCP",
+            match cfg.dhcp.mode {
+                crate::config::DhcpMode::Full => "full",
+                crate::config::DhcpMode::Proxy => "proxy",
+                crate::config::DhcpMode::Off => "off",
+            }
+            .to_string(),
+        ),
+    ];
+    if cfg.dhcp.mode == crate::config::DhcpMode::Full {
+        v.push((
+            "IP pool",
+            cfg.dhcp
+                .range
+                .map_or("—".into(), |[a, b]| format!("{a} – {b}")),
+        ));
+        v.push(("Gateway", opt(cfg.dhcp.router)));
+        v.push((
+            "DNS",
+            if cfg.dhcp.dns.is_empty() {
+                "—".into()
+            } else {
+                cfg.dhcp
+                    .dns
+                    .iter()
+                    .map(|d| d.to_string())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            },
+        ));
+    }
+    v
+}
+
+fn live_fragment(st: &Shared, page: i64) -> Result<LiveFragment, crate::store::StoreError> {
+    let total = st.store.event_count(None)?;
+    let pages = ((total + LIVE_EVENTS - 1) / LIVE_EVENTS).max(1);
+    let page = page.clamp(1, pages);
+    Ok(LiveFragment {
+        events: recent_events(st, None, LIVE_EVENTS, (page - 1) * LIVE_EVENTS)?,
+        page,
+        pages,
+    })
+}
+
+#[derive(serde::Deserialize)]
+pub struct PageQuery {
+    page: Option<i64>,
+}
+
+/// The recent boots panel: page 1 is polled by the dashboard every 2 s.
+pub async fn live(State(st): State<Shared>, Query(q): Query<PageQuery>) -> Response {
+    match live_fragment(&st, q.page.unwrap_or(1)) {
+        Ok(f) => views::render(&f),
+        Err(e) => server_error(e),
+    }
+}
+
+/// The dashboard's machine list (polled every 5 s).
+pub async fn live_machines(State(st): State<Shared>) -> Response {
+    match machine_rows(&st) {
+        Ok(rows) => views::render(&MachinesFragment { rows }),
         Err(e) => server_error(e),
     }
 }
@@ -195,7 +276,7 @@ pub async fn images(State(st): State<Shared>, Extension(sess): Extension<Authed>
     views::render(&ImagesPage {
         l: Layout::new(&st, &sess, "images"),
         rows,
-        iso_dir: st.boot.cfg.iso_dir.display().to_string(),
+        iso_dir: st.boot.cfg().iso_dir.display().to_string(),
     })
 }
 
@@ -203,13 +284,11 @@ fn opt(s: &Option<String>) -> String {
     s.clone().unwrap_or_else(|| "—".into())
 }
 
-pub async fn machines(State(st): State<Shared>, Extension(sess): Extension<Authed>) -> Response {
-    let ms = match st.store.machines() {
-        Ok(m) => m,
-        Err(e) => return server_error(e),
-    };
+fn machine_rows(st: &Shared) -> Result<Vec<MachineRow>, crate::store::StoreError> {
     let now = crate::store::now();
-    let rows = ms
+    Ok(st
+        .store
+        .machines()?
         .into_iter()
         .map(|m| MachineRow {
             name: m.name.clone(),
@@ -225,12 +304,12 @@ pub async fn machines(State(st): State<Shared>, Extension(sess): Extension<Authe
                 .unwrap_or_default(),
             mac: m.mac,
         })
-        .collect();
-    views::render(&MachinesPage {
-        l: Layout::new(&st, &sess, "machines"),
-        rows,
-        global_default: default_label(&st.boot.cfg.menu.default),
-    })
+        .collect())
+}
+
+/// The machine list is on the dashboard now.
+pub async fn machines() -> Response {
+    axum::response::Redirect::to("/").into_response()
 }
 
 /// The canonical MAC from a path segment (either separator).
@@ -242,7 +321,7 @@ fn mac_param(s: &str) -> Option<String> {
 /// `http::boot_script` reads (and removes).
 fn next_file(st: &Shared, mac: &str) -> PathBuf {
     st.boot
-        .cfg
+        .cfg()
         .state_dir
         .join("next")
         .join(mac.replace(':', "-"))
@@ -274,7 +353,7 @@ async fn machine_view(st: &Shared, sess: &Authed, mac: &str, error: Option<Strin
             value: String::new(),
             label: format!(
                 "Global default ({})",
-                default_label(&st.boot.cfg.menu.default)
+                default_label(&st.boot.cfg().menu.default)
             ),
             selected: cur.is_empty(),
         },
@@ -322,7 +401,7 @@ async fn machine_view(st: &Shared, sess: &Authed, mac: &str, error: Option<Strin
     views::render_status(
         status,
         &MachinePage {
-            l: Layout::new(st, sess, "machines"),
+            l: Layout::new(st, sess, "dashboard"),
             name: m.name.clone(),
             note: m.note.clone(),
             hostname: opt(&m.hostname),
@@ -330,7 +409,7 @@ async fn machine_view(st: &Shared, sess: &Authed, mac: &str, error: Option<Strin
             ip: opt(&m.last_ip),
             first_seen: views::fmt_time(m.first_seen),
             last_seen: views::fmt_time(m.last_seen),
-            global_default: default_label(&st.boot.cfg.menu.default),
+            global_default: default_label(&st.boot.cfg().menu.default),
             defaults,
             images,
             next_boot,
@@ -403,7 +482,7 @@ async fn image_exists(st: &Shared, image: &str) -> bool {
     if image == "local" {
         return true;
     }
-    let root = st.boot.cfg.iso_dir.clone();
+    let root = st.boot.cfg().iso_dir.clone();
     let image = image.to_string();
     tokio::task::spawn_blocking(move || {
         let images = crate::catalog::scan(&root);
@@ -551,7 +630,7 @@ pub async fn forget(
     let _ = std::fs::remove_file(next_file(&st, &mac));
     st.audit(&sess.actor(), "machine forgotten", &mac, ip);
     st.set_flash(&sess, Flash::ok(format!("Forgot {mac}.")));
-    go(&headers, "/machines")
+    go(&headers, "/")
 }
 
 #[derive(serde::Deserialize)]

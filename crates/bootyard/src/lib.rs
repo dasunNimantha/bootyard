@@ -7,6 +7,7 @@ pub mod assets;
 pub mod boot;
 pub mod catalog;
 pub mod config;
+pub mod config_edit;
 pub mod cpio;
 pub mod dhcp;
 pub mod hook;
