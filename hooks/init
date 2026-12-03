@@ -13,7 +13,7 @@ $BB mkdir -p /proc /sys /dev /run /bootyard/bin
 $BB mount -t proc proc /proc
 $BB mount -t sysfs sysfs /sys
 $BB mount -t devtmpfs devtmpfs /dev 2>/dev/null || $BB mount -t tmpfs tmpfs /dev
-for a in sh ip udhcpc nbd-client wget sleep cat ls grep sed mkdir ln; do
+for a in sh ip udhcpc nbd-client wget sleep cat ls grep sed mkdir ln sort cut tr; do
 	$BB ln -sf $BB /bootyard/bin/$a 2>/dev/null
 done
 
@@ -21,19 +21,31 @@ log() { echo "bootyard: $*" >/dev/kmsg 2>/dev/null || echo "bootyard: $*"; }
 event() { $BB wget -q -T 3 -O /dev/null "http://$SERVER:$HTTP_PORT/event?stage=$1&mac=$MAC&iso=$IMAGE" 2>/dev/null; }
 
 # Drivers: the distribution's own modprobe and modules (they are in its
-# initrd, unpacked before ours). Load what the PCI devices ask for, and nbd.
+# initrd, unpacked before ours). Load what the PCI devices ask for (this
+# also starts the USB controllers), then what USB devices ask for: laptops
+# without an Ethernet port boot through USB adapters (Realtek r8152, ASIX,
+# CDC Ethernet). USB devices show up a moment after their controller, so
+# load_drivers runs again while waiting for the network.
 MODPROBE=$(command -v modprobe)
-if [ -n "$MODPROBE" ]; then
-	for m in $($BB cat /sys/bus/pci/devices/*/modalias 2>/dev/null | $BB sort -u); do
+LOADED=" "
+load_drivers() {
+	[ -n "$MODPROBE" ] || return
+	for m in $($BB cat /sys/bus/pci/devices/*/modalias /sys/bus/usb/devices/*/modalias 2>/dev/null | $BB sort -u); do
+		case "$LOADED" in *" $m "*) continue ;; esac
+		LOADED="$LOADED$m "
 		$MODPROBE -q -b "$m" 2>/dev/null
 	done
-	$MODPROBE -q nbd nbds_max=4 2>/dev/null
-fi
+}
+load_drivers
+[ -n "$MODPROBE" ] && $MODPROBE -q nbd nbds_max=4 2>/dev/null
+$BB sleep 1
+load_drivers
 
 # Network: DHCP on each wired interface until the server answers.
 MAC=
 IFACE=
-for try in 1 2 3 4 5 6 7 8 9 10; do
+for try in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15; do
+	load_drivers
 	for d in /sys/class/net/*; do
 		i=${d##*/}
 		case "$i" in lo|wl*|ww*|docker*|virbr*) continue ;; esac
@@ -49,6 +61,8 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
 done
 if [ -z "$IFACE" ]; then
 	log "no network to $SERVER: continuing without the network disk"
+	log "network interfaces: $($BB ls /sys/class/net 2>/dev/null | $BB tr '\n' ' ')"
+	log "USB devices: $($BB cat /sys/bus/usb/devices/*/modalias 2>/dev/null | $BB cut -c1-14 | $BB sort -u | $BB tr '\n' ' ')"
 else
 	log "network up on $IFACE ($MAC)"
 	event hook-net
