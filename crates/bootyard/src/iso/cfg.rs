@@ -158,6 +158,103 @@ pub fn add_kernel_param(text: &str, param: &str) -> Option<String> {
     changed.then_some(out)
 }
 
+/// Parameters that make archiso fetch its root file system from a network
+/// server. bootyard attaches the whole ISO, so the system is booted from
+/// it instead: some ISOs are rebuilt for other PXE servers with these baked
+/// in (e.g. `archiso_http_srv=http://<old server>/`), and that server may
+/// be gone.
+const NET_MEDIUM: [&str; 3] = ["archiso_http_srv=", "archiso_nfs_srv=", "archiso_nbd_srv="];
+
+/// Boots from the local medium: removes [`NET_MEDIUM`] parameters (and
+/// `sysrescuecfg=` URLs, whose files are on the ISO too) and, where the
+/// line then has no way to find the medium, adds `archisolabel=<label>`.
+pub fn local_medium(text: &str, label: &str) -> Option<String> {
+    let label_ok = !label.is_empty()
+        && label
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b));
+    let mut out = String::with_capacity(text.len());
+    let mut changed = false;
+    for line in text.split_inclusive('\n') {
+        let mut l = line.to_string();
+        let mut removed_net = false;
+        for p in NET_MEDIUM {
+            while let Some((a, b)) = find_param(&l, p, false) {
+                l.replace_range(a..b, "");
+                removed_net = true;
+            }
+        }
+        while let Some((a, b)) = find_param(&l, "sysrescuecfg=", true) {
+            l.replace_range(a..b, "");
+            changed = true;
+        }
+        if removed_net {
+            changed = true;
+            if label_ok && !l.contains("archisolabel=") && !l.contains("archisodevice=") {
+                // Insert where the first removed parameter was, i.e. next to
+                // the other kernel parameters (also inside quotes).
+                let at = l.find("archisobasedir=").map(|i| {
+                    i + l[i..]
+                        .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
+                        .unwrap_or(l.len() - i)
+                });
+                let ins = format!(" archisolabel={label}");
+                match at {
+                    Some(i) => l.insert_str(i, &ins),
+                    None => match l.find("ip=dhcp") {
+                        Some(i) => l.insert_str(i, &format!("archisolabel={label} ")),
+                        None => {
+                            let end = l.trim_end_matches(['\n', '\r', '"', '\'']).len();
+                            l.insert_str(end, &ins)
+                        }
+                    },
+                }
+            }
+        }
+        // Tidy the spaces left behind.
+        if removed_net || l != line {
+            // Collapse doubled spaces after the indentation only.
+            let ind = l.len() - l.trim_start().len();
+            let (head, mut body) = (l[..ind].to_string(), l[ind..].to_string());
+            while body.contains("  ") {
+                body = body.replace("  ", " ");
+            }
+            l = head + &body;
+            l = l.replace("=\" ", "=\"").replace(" \"\n", "\"\n");
+        }
+        out.push_str(&l);
+    }
+    changed.then_some(out)
+}
+
+/// The byte range of a ` name=value` parameter (with the space before it),
+/// starting at a word boundary. `url_only`: only values starting with
+/// http:// or https://.
+fn find_param(l: &str, name: &str, url_only: bool) -> Option<(usize, usize)> {
+    let mut from = 0;
+    while let Some(i) = l[from..].find(name).map(|i| i + from) {
+        let before = l[..i].chars().last();
+        let boundary = before.is_none_or(|c| c.is_whitespace() || c == '"' || c == '\'');
+        let vstart = i + name.len();
+        let end = l[vstart..]
+            .find(|c: char| c.is_whitespace() || c == '"' || c == '\'')
+            .map_or(l.len(), |e| vstart + e);
+        let value = &l[vstart..end];
+        if boundary && (!url_only || value.starts_with("http://") || value.starts_with("https://"))
+        {
+            // Take one space before it along, if there is one.
+            let start = if before.is_some_and(|c| c == ' ' || c == '\t') {
+                i - 1
+            } else {
+                i
+            };
+            return Some((start, end));
+        }
+        from = vstart;
+    }
+    None
+}
+
 /// Microcode images are loaded before the real initrd and must stay as
 /// they are.
 pub fn is_microcode(path: &str) -> bool {
@@ -218,6 +315,28 @@ mod tests {
         assert!(n.contains("\tinitrd /casper/initrd\n"));
         // Idempotent.
         assert!(add_kernel_param(&n, "rdinit=/bootyard/init").is_none());
+
+        // A SystemRescue rebuilt for another PXE server: boot it from the
+        // attached ISO instead (its sysrescue.d has the same YAML files).
+        let sr = "if [ -z \"$archiso_param\" ]; then\n\tarchiso_param=\"archisolabel=RESCUE1303\"\nfi\narchiso_param=\"archiso_http_srv=http://10.0.0.20:8080/ ip=dhcp sysrescuecfg=http://10.0.0.20:8080/100-defaults.yaml sysrescuecfg=http://10.0.0.20:8080/200-remote.yaml\"\n\tlinux /sysresccd/boot/x86_64/vmlinuz archisobasedir=sysresccd $archiso_param iomem=relaxed\n";
+        let n = local_medium(sr, "RESCUE1303").unwrap();
+        assert!(
+            n.contains("archiso_param=\"archisolabel=RESCUE1303 ip=dhcp\"\n"),
+            "{n}"
+        );
+        assert!(
+            !n.contains("10.0.0.20")
+                && n.contains("\tarchiso_param=\"archisolabel=RESCUE1303\"\n")
+        );
+        assert!(n.contains("archisobasedir=sysresccd $archiso_param iomem=relaxed"));
+        // On a kernel line next to archisobasedir; nothing else changes.
+        let k = "  APPEND archisobasedir=arch archiso_nfs_srv=10.0.0.1:/srv quiet\n";
+        assert_eq!(
+            local_medium(k, "ARCH_2026").unwrap(),
+            "  APPEND archisobasedir=arch archisolabel=ARCH_2026 quiet\n"
+        );
+        assert!(local_medium("linux /vmlinuz archisolabel=X quiet\n", "X").is_none());
+        assert!(local_medium("x sysrescuecfg=local.yaml\n", "X").is_none());
         let s = "LABEL a\r\n  KERNEL /v\r\n  APPEND initrd=/i quiet\r\n";
         let n = add_kernel_param(s, "rdinit=/bootyard/init").unwrap();
         assert!(

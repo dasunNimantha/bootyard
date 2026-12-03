@@ -509,7 +509,9 @@ pub fn boot_image(base_len: u64, a: &Analysis, hook: &[u8]) -> VirtualImage {
         return v;
     }
     for (f, text) in &a.configs {
-        if let Some(new) = cfg::add_kernel_param(text, HOOK_PARAM) {
+        let hooked = cfg::add_kernel_param(text, HOOK_PARAM);
+        let local = cfg::local_medium(hooked.as_deref().unwrap_or(text), &a.volume);
+        if let Some(new) = local.or(hooked) {
             relocate(&mut v, f, 0, new.as_bytes());
         }
     }

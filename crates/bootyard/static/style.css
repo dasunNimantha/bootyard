@@ -594,7 +594,7 @@ h1 .mono { font-size: .9em; font-weight: 650; letter-spacing: -.01em; }
 .inline > .cselect { flex: 1; min-width: 140px; width: auto; }
 .toolbar .cselect, .field-inline .cselect { width: auto; min-width: 240px; }
 /* ---------- save bar ---------- */
-.savebar { position: sticky; bottom: 14px; z-index: 20; display: flex; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); }
+.savebar { position: sticky; bottom: 18px; z-index: 20; display: none; align-items: center; gap: 10px; padding: 10px 12px 10px 18px; background: var(--surface); border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: var(--shadow-lg); }
 .savebar-state { flex: 1; font-size: 13.5px; color: var(--muted); }
 .savebar-state .unsaved { display: none; color: var(--warn-text); font-weight: 600; }
 form.dirty .savebar { border-color: var(--warn); }
@@ -609,14 +609,19 @@ dialog.confirm .modal-body p { margin: 0; font-size: 15px; line-height: 1.5; }
 .btn.danger-solid:hover { filter: brightness(1.08); }
 /* ---------- booting switch ---------- */
 .svc-toggle { margin: 0; }
-.svc-btn { display: flex; align-items: center; gap: 16px; padding: 10px 14px 10px 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface); color: var(--text); font: inherit; cursor: pointer; text-align: left; }
-.svc-btn:hover { border-color: var(--faint); }
-.svc-btn .t { display: flex; flex-direction: column; line-height: 1.3; }
-.svc-btn .t b { font-weight: 600; font-size: 14px; }
-.svc-btn .t small { font-size: 12.5px; color: var(--ok-text); }
-.svc-btn.off { border-color: var(--warn); background: var(--warn-soft); }
-.svc-btn.off .t small { color: var(--warn-text); }
+.svc-btn { display: inline-flex; align-items: center; gap: 10px; padding: 6px 4px 6px 8px; border: 0; border-radius: 8px; background: none; color: var(--text); font: inherit; cursor: pointer; }
+.svc-btn:hover { background: var(--surface-2); }
+.svc-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.svc-label { font-weight: 550; font-size: 14px; }
+.svc-state { font-size: 13px; font-weight: 600; color: var(--ok-text); min-width: 48px; text-align: right; }
+.svc-btn.off .svc-state { color: var(--warn-text); }
+.svc-btn .switch { pointer-events: none; }
 .svc-btn .switch .track { background: var(--accent); }
 .svc-btn .switch .track::after { transform: translateX(16px); }
 .svc-btn.off .switch .track { background: var(--border-strong); }
 .svc-btn.off .switch .track::after { transform: none; }
+form[data-savebar] { padding-bottom: 4px; }
+form.dirty .savebar { display: flex; margin-top: 8px; background: var(--surface-2); border-color: var(--accent); box-shadow: 0 12px 32px -8px rgba(0,0,0,.55), 0 0 0 1px var(--accent); animation: savebar-in .16s ease-out; }
+@keyframes savebar-in { from { opacity: 0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { form.dirty .savebar { animation: none; } }
+form.dirty .savebar-state .unsaved { color: var(--text); }

@@ -56,6 +56,8 @@ pub struct MenuInput<'a> {
     pub items: &'a [MenuItem],
     pub timeout_secs: u32,
     pub default: &'a str,
+    /// An answer file is configured (Windows unattended install).
+    pub unattend: bool,
 }
 
 /// Small script that restarts the request with the client's details.
@@ -198,13 +200,16 @@ pub fn render(m: &MenuInput) -> String {
             // Each file is named twice: `--name` for UEFI (wimboot reads the
             // images by name) and the trailing argument for BIOS (iPXE puts
             // that name on the CPIO archive it hands to wimboot).
-            //
-            // straight from the ISO, plus bootyard's agent and its settings.
             let dir = m.arch.unwrap_or(Arch::X64Efi).dir();
             let rel = url_path(&img.rel);
             // On BIOS iPXE hands wimboot every registered image as one CPIO
             // archive; earlier scripts would be in it as raw data.
             let _ = writeln!(s, "imgfree");
+            let _ = writeln!(
+                s,
+                "echo Starting Windows Setup from {}: loading Windows PE (boot.wim is the large one)...",
+                text(img.name())
+            );
             let _ = writeln!(s, "kernel {}/loader/{dir}/wimboot || goto failed", m.base);
             for name in ["bootmgr", "BCD", "boot.sdi"] {
                 let _ = writeln!(
@@ -225,12 +230,13 @@ pub fn render(m: &MenuInput) -> String {
                 "initrd --name yard-agent.exe {}/win/yard-agent.exe/{rel} yard-agent.exe || goto failed",
                 m.base
             );
-            // Only there when an answer file is configured.
-            let _ = writeln!(
-                s,
-                "initrd --name autounattend.xml {}/win/autounattend.xml/{rel} autounattend.xml ||",
-                m.base
-            );
+            if m.unattend {
+                let _ = writeln!(
+                    s,
+                    "initrd --name autounattend.xml {}/win/autounattend.xml/{rel} autounattend.xml || goto failed",
+                    m.base
+                );
+            }
             let _ = writeln!(
                 s,
                 "initrd --name boot.wim {}/win/boot.wim/{rel} boot.wim || goto failed",
@@ -322,6 +328,7 @@ mod tests {
             items: &images,
             timeout_secs: 5,
             default: "Linux/mint.iso",
+            unattend: false,
         });
         assert!(s.starts_with("#!ipxe\n"));
         assert!(s.contains(":top\nmenu bootyard (UEFI x64)\n"));
@@ -334,7 +341,10 @@ mod tests {
         // `$` never reaches the script as text, only percent-encoded.
         assert!(s.contains("item iso2 win_11.iso"));
         // Windows images boot through wimboot.
-        assert!(s.contains("imgfree\nkernel http://10.99.0.1/loader/x64/wimboot"));
+        assert!(s.contains("imgfree\necho Starting Windows Setup from win_11.iso: loading Windows PE"));
+        assert!(s.contains("...\nkernel http://10.99.0.1/loader/x64/wimboot"));
+        // No answer file configured: not requested (iPXE would print an error).
+        assert!(!s.contains("autounattend.xml"));
         // Progress events don't leave images behind.
         assert!(s.contains("imgfetch --name byt-event http://10.99.0.1/event?stage=menu"));
         assert!(s.contains("&& imgfree byt-event ||"));
@@ -387,6 +397,7 @@ mod tests {
                 items: &images,
                 timeout_secs: 5,
                 default: "local",
+                unattend: false,
             });
             for line in s
                 .lines()
@@ -409,6 +420,7 @@ mod tests {
             items: &images,
             timeout_secs: 0,
             default: "nope.iso",
+            unattend: false,
         });
         assert!(s.contains("sanboot --no-describe --drive 0x80 || exit"));
         assert!(s.contains("choose --default local target"));

@@ -207,6 +207,32 @@ impl VirtualImage {
         Ok(done)
     }
 
+    /// Asks the kernel to read `len` bytes from `offset` on into the page
+    /// cache in the background: boot loaders and live systems read the
+    /// image sequentially in small requests, and ISOs often sit on spinning
+    /// disks, where every cold read costs a seek.
+    pub fn prefetch(&self, file: &File, offset: u64, len: u64) {
+        use nix::fcntl::{PosixFadviseAdvice, posix_fadvise};
+        let end = offset.saturating_add(len).min(self.len);
+        let mut pos = offset;
+        let mut i = self.segs.partition_point(|s| s.start + s.len <= pos);
+        while pos < end && i < self.segs.len() {
+            let s = &self.segs[i];
+            let in_seg = pos - s.start;
+            let n = (s.len - in_seg).min(end - pos);
+            if let Source::Base(o) = &s.src {
+                let _ = posix_fadvise(
+                    file,
+                    (o + in_seg) as i64,
+                    n as i64,
+                    PosixFadviseAdvice::POSIX_FADV_WILLNEED,
+                );
+            }
+            pos += n;
+            i += 1;
+        }
+    }
+
     /// The image as one buffer (tests and small images).
     pub fn materialize(&self, file: &File) -> std::io::Result<Vec<u8>> {
         let mut v = vec![0u8; self.len as usize];

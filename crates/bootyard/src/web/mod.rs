@@ -448,7 +448,10 @@ pub fn asset_version() -> &'static str {
         for a in [STYLE_CSS, HTMX_JS, APP_JS, ICONS_SVG, FAVICON_SVG] {
             h.update(a);
         }
-        h.finalize()[..5].iter().map(|b| format!("{b:02x}")).collect()
+        h.finalize()[..5]
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect()
     })
 }
 

@@ -5,8 +5,9 @@
   <form method="post" action="/pause" class="svc-toggle"{% if !paused %} hx-post="/pause" hx-confirm="Pause network booting? Machines start from their own disks until you turn it back on." data-confirm-ok="Pause booting"{% endif %}>
     <input type="hidden" name="csrf" value="{{ l.csrf }}">
     <input type="hidden" name="paused" value="{% if paused %}0{% else %}1{% endif %}">
-    <button type="submit" role="switch" aria-checked="{% if paused %}false{% else %}true{% endif %}" class="svc-btn{% if paused %} off{% endif %}">
-      <span class="t"><b>Network booting</b><small>{% if paused %}Paused: click to turn on{% else %}On: machines can boot from bootyard{% endif %}</small></span>
+    <button type="submit" role="switch" aria-checked="{% if paused %}false{% else %}true{% endif %}" class="svc-btn{% if paused %} off{% endif %}" title="{% if paused %}Paused: machines start from their own disks. Click to turn network booting on.{% else %}Machines can boot from bootyard. Click to pause.{% endif %}">
+      <span class="svc-label">Network booting</span>
+      <span class="svc-state">{% if paused %}Paused{% else %}On{% endif %}</span>
       <span class="switch"><span class="track"></span></span>
     </button>
   </form>

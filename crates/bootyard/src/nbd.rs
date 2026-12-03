@@ -195,7 +195,7 @@ async fn connection(
         }
     };
     exports.attached(peer, &name);
-    let file = Arc::new(std::fs::File::open(&export.file)?);
+    let file = Arc::new(crate::library::open_sequential(&export.file)?);
 
     // Transmission.
     loop {

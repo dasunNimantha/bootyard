@@ -155,6 +155,7 @@ async fn boot_script(
         items: &items,
         timeout_secs: timeout,
         default,
+        unattend: cfg.windows.unattend.is_some(),
     }))
 }
 
@@ -253,7 +254,10 @@ async fn win_file(
                 return StatusCode::NOT_FOUND.into_response();
             };
             let image = Arc::new(crate::viso::VirtualImage::from_extents(ex));
-            serve_virtual(iso, image, &method, &headers).await
+            let Ok(f) = ready.file(&iso) else {
+                return StatusCode::NOT_FOUND.into_response();
+            };
+            serve_virtual(f, image, &method, &headers).await
         }
     }
 }
@@ -274,12 +278,18 @@ async fn iso(
     let Ok(Some((file, ready))) = tokio::task::spawn_blocking(move || lib.ready(&p)).await else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    serve_virtual(file, ready.image.clone(), &method, &headers).await
+    let Ok(f) = ready.file(&file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    serve_virtual(f, ready.image.clone(), &method, &headers).await
 }
+
+/// How far past each request the image is read into the page cache.
+const READ_AHEAD: u64 = 8 << 20;
 
 /// Serves a virtual image with single-range support.
 pub async fn serve_virtual(
-    file: std::path::PathBuf,
+    f: Arc<std::fs::File>,
     image: Arc<crate::viso::VirtualImage>,
     method: &Method,
     headers: &HeaderMap,
@@ -289,13 +299,17 @@ pub async fn serve_virtual(
         Err(resp) => return resp,
         Ok(r) => r,
     };
+    tracing::debug!(start, len, "image range");
     let mut resp = if method == Method::HEAD {
         Response::new(Body::empty())
     } else {
-        let Ok(f) = std::fs::File::open(&file) else {
-            return StatusCode::NOT_FOUND.into_response();
-        };
-        let f = Arc::new(f);
+        // This request and what usually follows it: warm the page cache.
+        {
+            let (f, image) = (f.clone(), image.clone());
+            tokio::task::spawn_blocking(move || {
+                image.prefetch(&f, start, len.min(64 << 20) + READ_AHEAD)
+            });
+        }
         const CHUNK: u64 = 256 * 1024;
         let stream = futures_util::stream::unfold((start, start + len), move |(pos, end)| {
             let f = f.clone();
@@ -394,7 +408,8 @@ pub(crate) mod tests {
         }
         let m = if head { Method::HEAD } else { Method::GET };
         let image = Arc::new(crate::viso::VirtualImage::new(size));
-        serve_virtual(path.to_path_buf(), image, &m, &h).await
+        let f = Arc::new(std::fs::File::open(path).unwrap());
+        serve_virtual(f, image, &m, &h).await
     }
 
     /// A library with one ready image, `test.iso`, and a store.

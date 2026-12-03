@@ -40,6 +40,40 @@ pub enum Status {
 pub struct Ready {
     pub analysis: Analysis,
     pub image: Arc<VirtualImage>,
+    /// The ISO, opened once and shared by all HTTP requests: a new open per
+    /// request would reset the kernel's readahead every time.
+    file: std::sync::OnceLock<Arc<std::fs::File>>,
+}
+
+impl Ready {
+    pub fn new(analysis: Analysis, image: Arc<VirtualImage>) -> Self {
+        Ready {
+            analysis,
+            image,
+            file: std::sync::OnceLock::new(),
+        }
+    }
+
+    /// The opened ISO at `path` (opened on first use).
+    pub fn file(&self, path: &std::path::Path) -> std::io::Result<Arc<std::fs::File>> {
+        if let Some(f) = self.file.get() {
+            return Ok(f.clone());
+        }
+        let f = Arc::new(open_sequential(path)?);
+        Ok(self.file.get_or_init(|| f).clone())
+    }
+}
+
+/// Opens an image for mostly sequential reading (larger kernel readahead).
+pub fn open_sequential(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let f = std::fs::File::open(path)?;
+    let _ = nix::fcntl::posix_fadvise(
+        &f,
+        0,
+        0,
+        nix::fcntl::PosixFadviseAdvice::POSIX_FADV_SEQUENTIAL,
+    );
+    Ok(f)
 }
 
 pub struct Item {
@@ -144,10 +178,7 @@ impl Library {
                 };
                 let image = iso::boot_image(st.size, &a, &extra);
                 tracing::info!(image = %img.rel, "{}", a.summary());
-                Status::Ready(Arc::new(Ready {
-                    analysis: a,
-                    image: Arc::new(image),
-                }))
+                Status::Ready(Arc::new(Ready::new(a, Arc::new(image))))
             }
             Err(e) => {
                 tracing::warn!(image = %img.rel, "can't use: {e}");
