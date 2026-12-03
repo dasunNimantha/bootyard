@@ -57,6 +57,31 @@ jobs:
           name: bootyard-static
       - run: chmod +x bootyard-static && ci/e2e.sh ${{ matrix.distro }} ./bootyard-static
 
+  boot:
+    name: PXE boot in QEMU (BIOS, UEFI Secure Boot)
+    needs: musl
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bootyard-static
+      - name: QEMU, OVMF and iPXE ROMs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends qemu-system-x86 ovmf ipxe-qemu socat
+          # GitHub's Linux runners have KVM; let this user use it.
+          if [ -e /dev/kvm ]; then sudo chmod 666 /dev/kvm; fi
+      - run: chmod +x bootyard-static && sudo ci/boot-smoke.sh ./bootyard-static target/boot-smoke
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: boot-smoke
+          path: |
+            target/boot-smoke/*.log
+            target/boot-smoke/*.ppm
+          if-no-files-found: ignore
+
   audit:
     name: cargo deny
     runs-on: ubuntu-24.04

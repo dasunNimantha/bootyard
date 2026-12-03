@@ -1,5 +1,7 @@
 # bootyard
 
+[![CI](https://github.com/dasunNimantha/bootyard/actions/workflows/ci.yml/badge.svg)](https://github.com/dasunNimantha/bootyard/actions/workflows/ci.yml)
+
 **Network-boot any ISO.** Put ISO files in a folder; bootyard boots them over
 the network on BIOS, UEFI and ARM64 machines, with Secure Boot on: Linux live
 systems and installers, and Windows Setup.
