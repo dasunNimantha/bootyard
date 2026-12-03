@@ -48,13 +48,13 @@
 {% endif %}
 
 {% if tab == "boot" %}
-<form method="post" action="/settings/boot" class="card card-pad form-grid">
+<form method="post" action="/settings/boot" class="card card-pad form-grid narrow">
   <input type="hidden" name="csrf" value="{{ l.csrf }}">
   <fieldset class="form-grid"{% if !editable %} disabled{% endif %}>
     <h2>Boot menu</h2>
     <div class="field"><label for="b-def">Default image</label>
       <select id="b-def" name="default">{% for c in defaults %}<option value="{{ c.value }}"{% if c.selected %} selected{% endif %}>{{ c.label }}</option>{% endfor %}</select>
-      <span class="hint">Starts when nobody picks an entry. A machine's own default (Machines page) wins over this.</span></div>
+      <span class="hint">Starts when nobody picks an entry. A machine's own default (set on its page) wins over this.</span></div>
     <div class="field"><label for="b-to">Timeout (seconds)</label><input id="b-to" name="timeout_secs" value="{{ timeout_secs }}" inputmode="numeric"><span class="hint">0 waits until someone picks an entry.</span></div>
     <div><button class="btn primary" type="submit">Save</button></div>
   </fieldset>

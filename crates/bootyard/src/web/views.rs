@@ -107,19 +107,34 @@ pub struct MachinesFragment {
 #[template(path = "dashboard.html", whitespace = "minimize")]
 pub struct DashboardPage {
     pub l: Layout,
+    pub paused: bool,
+    // Boot server
+    pub server_ip: String,
+    pub nic: String,
+    pub prefix: u32,
+    pub http_port: u16,
+    pub nbd_port: u16,
+    pub smb_port: u16,
+    // DHCP
+    pub dhcp_mode: &'static str,
+    pub dhcp_note: &'static str,
+    pub dhcp_kv: Vec<(&'static str, String)>,
+    // Images
     pub ready: usize,
+    pub kinds: String,
     pub copying: usize,
     pub failed: usize,
+    pub default_image: String,
+    pub timeout: String,
+    // Machines
     pub machines_today: i64,
     pub machines_total: usize,
-    pub default_image: String,
-    pub paused: bool,
+    pub machines_active: i64,
+    pub last_boot: Option<(String, String)>,
     /// Rendered `MachinesFragment` and `LiveFragment` (also served alone
     /// for polling).
     pub machines_html: String,
     pub live_html: String,
-    /// Server IP, NIC, mask, DHCP mode and so on.
-    pub server: Vec<(&'static str, String)>,
 }
 
 pub struct ImageRow {

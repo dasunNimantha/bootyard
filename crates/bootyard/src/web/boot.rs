@@ -20,7 +20,7 @@ use crate::library::{Item, Status};
 use crate::state::{mac_str, parse_mac};
 use crate::store::{EventRow, Machine};
 
-const LIVE_EVENTS: i64 = 10;
+const LIVE_EVENTS: i64 = 5;
 const PAGE_EVENTS: i64 = 50;
 const MAX_NAME: usize = 64;
 const MAX_NOTE: usize = 500;
@@ -93,26 +93,96 @@ fn default_label(d: &str) -> String {
 
 pub async fn dashboard(State(st): State<Shared>, Extension(sess): Extension<Authed>) -> Response {
     let items = library_items(&st).await;
-    let count = |f: fn(&Status) -> bool| items.iter().filter(|i| f(&i.status)).count();
-    let since = crate::store::now() - 86_400;
-    let (live, today, rows) = match (
+    let count = |f: &dyn Fn(&Status) -> bool| items.iter().filter(|i| f(&i.status)).count();
+    let kind =
+        |k: crate::iso::Kind| count(&|s| matches!(s, Status::Ready(r) if r.analysis.kind == k));
+    let now = crate::store::now();
+    let (live, today, active, rows, last) = match (
         live_fragment(&st, 1),
-        st.store.machines_seen_since(since),
+        st.store.machines_seen_since(now - 86_400),
+        st.store.machines_seen_since(now - 600),
         machine_rows(&st),
+        recent_events(&st, None, 1, 0),
     ) {
-        (Ok(e), Ok(t), Ok(m)) => (e, t, m),
-        (Err(e), _, _) | (_, Err(e), _) | (_, _, Err(e)) => return server_error(e),
+        (Ok(e), Ok(t), Ok(a), Ok(m), Ok(l)) => (e, t, a, m, l),
+        (Err(e), ..) | (_, Err(e), ..) | (_, _, Err(e), ..) | (.., Err(e), _) | (.., Err(e)) => {
+            return server_error(e);
+        }
+    };
+    let cfg = st.boot.cfg();
+    let iface = st.boot.iface();
+    let kinds: Vec<String> = [
+        (kind(crate::iso::Kind::Linux), "Linux"),
+        (kind(crate::iso::Kind::Windows), "Windows"),
+        (kind(crate::iso::Kind::Other), "other"),
+    ]
+    .into_iter()
+    .filter(|(n, _)| *n > 0)
+    .map(|(n, k)| format!("{n} {k}"))
+    .collect();
+    let ip = |a: Option<std::net::Ipv4Addr>| a.map_or("—".to_string(), |a| a.to_string());
+    let (dhcp_mode, dhcp_note, dhcp_kv) = match cfg.dhcp.mode {
+        crate::config::DhcpMode::Full => (
+            "Full",
+            "bootyard hands out addresses",
+            vec![
+                (
+                    "Pool",
+                    cfg.dhcp
+                        .range
+                        .map_or("—".into(), |[a, b]| short_range(a, b)),
+                ),
+                ("Gateway", ip(cfg.dhcp.router)),
+                (
+                    "DNS",
+                    if cfg.dhcp.dns.is_empty() {
+                        "—".into()
+                    } else {
+                        cfg.dhcp
+                            .dns
+                            .iter()
+                            .map(|d| d.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", ")
+                    },
+                ),
+            ],
+        ),
+        crate::config::DhcpMode::Proxy => (
+            "Proxy",
+            "Your router hands out addresses; bootyard adds the boot details",
+            Vec::new(),
+        ),
+        crate::config::DhcpMode::Off => {
+            ("Off", "Your router's DHCP points machines here", Vec::new())
+        }
     };
     let total = rows.len();
     views::render(&DashboardPage {
         l: Layout::new(&st, &sess, "dashboard"),
-        ready: count(|s| matches!(s, Status::Ready(_))),
-        copying: count(|s| matches!(s, Status::Copying)),
-        failed: count(|s| matches!(s, Status::Failed(_))),
+        paused: st.boot.paused(),
+        server_ip: iface.addr.to_string(),
+        nic: cfg.interface.clone(),
+        prefix: u32::from(cfg.dhcp.netmask.unwrap_or(iface.netmask)).count_ones(),
+        http_port: cfg.http_port,
+        nbd_port: cfg.nbd_port,
+        smb_port: cfg.windows.smb_port,
+        dhcp_mode,
+        dhcp_note,
+        dhcp_kv,
+        ready: count(&|s| matches!(s, Status::Ready(_))),
+        kinds: kinds.join(" · "),
+        copying: count(&|s| matches!(s, Status::Copying)),
+        failed: count(&|s| matches!(s, Status::Failed(_))),
+        default_image: default_label(&cfg.menu.default),
+        timeout: match cfg.menu.timeout_secs {
+            0 => "waits for a choice".into(),
+            n => format!("{n} s"),
+        },
         machines_today: today,
         machines_total: total,
-        default_image: default_label(&st.boot.cfg().menu.default),
-        paused: st.boot.paused(),
+        machines_active: active,
+        last_boot: last.into_iter().next().map(|e| (e.who, e.ago)),
         machines_html: match (MachinesFragment { rows }).render() {
             Ok(h) => h,
             Err(e) => return server_error(e),
@@ -121,54 +191,17 @@ pub async fn dashboard(State(st): State<Shared>, Extension(sess): Extension<Auth
             Ok(h) => h,
             Err(e) => return server_error(e),
         },
-        server: server_summary(&st),
     })
 }
 
-fn server_summary(st: &Shared) -> Vec<(&'static str, String)> {
-    let cfg = st.boot.cfg();
-    let iface = st.boot.iface();
-    let opt = |a: Option<std::net::Ipv4Addr>| a.map_or("—".to_string(), |a| a.to_string());
-    let mut v = vec![
-        ("Server IP", iface.addr.to_string()),
-        ("NIC", cfg.interface.clone()),
-        (
-            "Subnet mask",
-            cfg.dhcp.netmask.unwrap_or(iface.netmask).to_string(),
-        ),
-        (
-            "DHCP",
-            match cfg.dhcp.mode {
-                crate::config::DhcpMode::Full => "full",
-                crate::config::DhcpMode::Proxy => "proxy",
-                crate::config::DhcpMode::Off => "off",
-            }
-            .to_string(),
-        ),
-    ];
-    if cfg.dhcp.mode == crate::config::DhcpMode::Full {
-        v.push((
-            "IP pool",
-            cfg.dhcp
-                .range
-                .map_or("—".into(), |[a, b]| format!("{a} – {b}")),
-        ));
-        v.push(("Gateway", opt(cfg.dhcp.router)));
-        v.push((
-            "DNS",
-            if cfg.dhcp.dns.is_empty() {
-                "—".into()
-            } else {
-                cfg.dhcp
-                    .dns
-                    .iter()
-                    .map(|d| d.to_string())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            },
-        ));
+/// `10.99.0.100 – .150` when both ends share the first three parts.
+fn short_range(a: std::net::Ipv4Addr, b: std::net::Ipv4Addr) -> String {
+    let (x, y) = (a.octets(), b.octets());
+    if x[..3] == y[..3] {
+        format!("{a} – .{}", y[3])
+    } else {
+        format!("{a} – {b}")
     }
-    v
 }
 
 fn live_fragment(st: &Shared, page: i64) -> Result<LiveFragment, crate::store::StoreError> {

@@ -383,7 +383,7 @@ async fn pages_render() {
     let (s, html, _) = app.page("/").await;
     assert_eq!(s, StatusCode::OK);
     assert!(html.contains("hx-get=\"/live?page=1\"") && html.contains("hx-trigger=\"every 2s\""));
-    assert!(html.contains("machines seen today"));
+    assert!(html.contains("seen today") && html.contains("Boot server") && html.contains("10.99.0.1"));
     let (s, html, _) = app.page("/live").await;
     assert_eq!(s, StatusCode::OK);
     assert!(!html.contains("<html"), "a fragment");
@@ -715,11 +715,11 @@ async fn dashboard_event_pages() {
     assert!(
         html.contains("hx-trigger=\"every 2s\"")
             && html.contains("ev24<")
-            && html.contains("Page 1 of 3"),
+            && html.contains("Page 1 of 5"),
         "{html}"
     );
-    let (_, frag, _) = app.page("/live?page=3").await;
-    assert!(frag.contains("ev0<") && !frag.contains("every 2s") && frag.contains("Page 3 of 3"));
+    let (_, frag, _) = app.page("/live?page=5").await;
+    assert!(frag.contains("ev0<") && !frag.contains("every 2s") && frag.contains("Page 5 of 5"));
     let (s, _, h) = app.page("/machines").await;
     assert_eq!(
         (s, h[header::LOCATION].to_str().unwrap()),

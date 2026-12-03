@@ -1,13 +1,15 @@
 <div class="live-frag"{% if page == 1 %} hx-get="/live?page=1" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
 {% if events.is_empty() %}<p class="card-pad muted small">No boots yet. Start a machine from the network and its progress shows up here.</p>{% else %}
-<div class="table-wrap"><table class="stack">
+<div class="table-wrap"><table class="stack events">
   <thead><tr><th>When</th><th>Machine</th><th>Step</th><th>Detail</th></tr></thead>
-  <tbody>{% for e in events %}<tr><td class="small nowrap" title="{{ e.at }}">{{ e.ago }}</td><td>{% if let Some(m) = e.mac %}<a class="share-name" href="/machines/{{ m }}">{{ e.who }}</a>{% else %}<span class="mono small">{{ e.who }}</span>{% endif %}</td><td><span class="badge {{ e.tone }}" title="{{ e.stage }}">{{ e.label }}</span></td><td class="mono small muted">{{ e.detail }}</td></tr>{% endfor %}</tbody>
+  <tbody>{% for e in events %}<tr><td class="small nowrap muted" title="{{ e.at }}">{{ e.ago }}</td><td>{% if let Some(m) = e.mac %}<a class="share-name mono" href="/machines/{{ m }}">{{ e.who }}</a>{% else %}<span class="mono small">{{ e.who }}</span>{% endif %}</td><td><span class="badge {{ e.tone }}" title="{{ e.stage }}">{{ e.label }}</span></td><td class="mono small muted ellipsis">{{ e.detail }}</td></tr>{% endfor %}</tbody>
 </table></div>
-{% if pages > 1 %}<nav class="pager card-pad" aria-label="Pages">
-  {% if page > 1 %}<a class="btn ghost" href="/live?page={{ page - 1 }}" hx-get="/live?page={{ page - 1 }}" hx-target="closest .live-frag" hx-swap="outerHTML">Newer</a>{% endif %}
-  <span class="small muted">Page {{ page }} of {{ pages }}{% if page == 1 %} · live{% endif %}</span>
-  {% if page < pages %}<a class="btn ghost" href="/live?page={{ page + 1 }}" hx-get="/live?page={{ page + 1 }}" hx-target="closest .live-frag" hx-swap="outerHTML">Older</a>{% endif %}
-</nav>{% endif %}
+<nav class="pager-bar" aria-label="Event pages">
+  <span class="small muted">{% if page == 1 %}<span class="live-dot" aria-hidden="true"></span>Live · {% endif %}Page {{ page }} of {{ pages }}</span>
+  <span class="pager-btns">
+    {% if page > 1 %}<a class="btn sm" href="/live?page={{ page - 1 }}" hx-get="/live?page={{ page - 1 }}" hx-target="closest .live-frag" hx-swap="outerHTML" aria-label="Newer events">‹ Newer</a>{% else %}<span class="btn sm" aria-disabled="true">‹ Newer</span>{% endif %}
+    {% if page < pages %}<a class="btn sm" href="/live?page={{ page + 1 }}" hx-get="/live?page={{ page + 1 }}" hx-target="closest .live-frag" hx-swap="outerHTML" aria-label="Older events">Older ›</a>{% else %}<span class="btn sm" aria-disabled="true">Older ›</span>{% endif %}
+  </span>
+</nav>
 {% endif %}
 </div>
