@@ -188,6 +188,12 @@ fn find_ci<F: FileSystem>(fs: &mut F, path: &str) -> Option<String> {
     Some(cur)
 }
 
+/// Limits against crafted ISOs: configs read, initrd paths considered, and
+/// initrds extended per image.
+const MAX_CONFIGS: usize = 64;
+const MAX_INITRD_CANDIDATES: usize = 256;
+const MAX_INITRDS: usize = 32;
+
 const CONFIGS: &[&str] = &[
     "/boot/grub/grub.cfg",
     "/boot/grub/loopback.cfg",
@@ -297,8 +303,9 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
     let mut seen = Vec::new();
     let mut paths: Vec<String> = Vec::new();
     let mut texts: Vec<(String, String)> = Vec::new();
+    let mut seen_paths = std::collections::HashSet::new();
     while let Some(c) = configs.pop() {
-        if seen.contains(&c) || seen.len() > 64 {
+        if seen.contains(&c) || seen.len() >= MAX_CONFIGS {
             continue;
         }
         seen.push(c.clone());
@@ -314,13 +321,17 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
             texts.push((c.clone(), text.to_string()));
         }
         for p in found {
-            if !paths.contains(&p) {
+            if paths.len() < MAX_INITRD_CANDIDATES && seen_paths.insert(p.clone()) {
                 paths.push(p);
             }
         }
         configs.extend(cfg::includes(&text, dir));
     }
     paths.retain(|p| !cfg::is_microcode(p) && is_file(&mut iso, p));
+    // A real ISO has a handful; a crafted one must not make the image (and
+    // memory use) grow without bound.
+    paths.truncate(MAX_INITRDS);
+    texts.truncate(MAX_CONFIGS);
     let family = detect_family(&mut iso);
     if paths.is_empty() {
         return Ok(Analysis {
@@ -475,13 +486,14 @@ pub fn extend_initrds(base_len: u64, a: &Analysis, extra: &[u8]) -> VirtualImage
     if extra.is_empty() {
         return v;
     }
+    // One shared copy of the hook, whatever the number of initrds.
+    let hook: std::sync::Arc<[u8]> = std::sync::Arc::from(extra);
     for f in &a.initrds {
         // The kernel only takes a following archive at a 4-byte aligned
         // offset (and skips zeros before it): pad the original initrd.
         let pad = (512 - f.len % 512) % 512;
-        let mut data = vec![0u8; pad as usize];
-        data.extend_from_slice(extra);
-        relocate(&mut v, f, f.len, &data);
+        let parts = [std::sync::Arc::from(vec![0u8; pad as usize]), hook.clone()];
+        relocate_parts(&mut v, f, f.len, &parts);
     }
     v
 }
@@ -507,11 +519,15 @@ pub fn boot_image(base_len: u64, a: &Analysis, hook: &[u8]) -> VirtualImage {
 /// Gives file `f` new contents past the end of the image (its first `keep`
 /// bytes, then `extra`) and points its directory records there.
 fn relocate(v: &mut VirtualImage, f: &FileRef, keep: u64, extra: &[u8]) {
-    let new_len = keep + extra.len() as u64;
+    relocate_parts(v, f, keep, &[std::sync::Arc::from(extra)]);
+}
+
+fn relocate_parts(v: &mut VirtualImage, f: &FileRef, keep: u64, parts: &[std::sync::Arc<[u8]>]) {
+    let new_len = keep + parts.iter().map(|p| p.len() as u64).sum::<u64>();
     let Ok(new_len32) = u32::try_from(new_len) else {
         return;
     };
-    let at = v.append(f.offset, keep, extra);
+    let at = v.append_parts(f.offset, keep, parts);
     let fields = dir_record_extent((at / SECTOR) as u32, new_len32);
     for r in &f.records {
         v.patch(r + 2, &fields);

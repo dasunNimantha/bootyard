@@ -86,7 +86,11 @@ fn push(out: &mut Vec<String>, raw: &str, cfg_dir: &str) {
         }
         v
     };
+    // Bounded: a crafted config can't make this grow without limit.
     for c in candidates {
+        if out.len() >= 1024 {
+            break;
+        }
         if !c.is_empty() && !out.contains(&c) {
             out.push(c);
         }

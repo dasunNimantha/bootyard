@@ -138,6 +138,17 @@ impl VirtualImage {
     /// `base_off..base_off + base_len` followed by `extra`, zero-padded to
     /// a whole sector. Returns the offset of the new extent.
     pub fn append(&mut self, base_off: u64, base_len: u64, extra: &[u8]) -> u64 {
+        let parts: Vec<Arc<[u8]>> = if extra.is_empty() {
+            Vec::new()
+        } else {
+            vec![Arc::from(extra)]
+        };
+        self.append_parts(base_off, base_len, &parts)
+    }
+
+    /// Like `append`, with the appended bytes given as shared buffers (the
+    /// same hook archive can follow many initrds without being copied).
+    pub fn append_parts(&mut self, base_off: u64, base_len: u64, parts: &[Arc<[u8]>]) -> u64 {
         let start = self.len.div_ceil(SECTOR) * SECTOR;
         if start > self.len {
             self.push_bytes(Arc::from(vec![0u8; (start - self.len) as usize]));
@@ -150,8 +161,8 @@ impl VirtualImage {
             });
             self.len += base_len;
         }
-        if !extra.is_empty() {
-            self.push_bytes(Arc::from(extra));
+        for p in parts.iter().filter(|p| !p.is_empty()) {
+            self.push_bytes(p.clone());
         }
         let end = self.len.div_ceil(SECTOR) * SECTOR;
         if end > self.len {
