@@ -17,17 +17,22 @@ certificate, kept in `<state_dir>/tls/`). It shows boots live, the images
 with what they boot on, and every machine seen; per machine you can pick a
 default image or boot an image once.
 
-On the first start there's no account: the log prints a one-time setup
-token, also stored in `<state_dir>/setup-token` (default
-`/var/lib/bootyard/setup-token`). Open the UI, enter it and create the
-admin. Forgot the password? `bootyard reset-admin` removes the account and
-the next start makes a new token.
+There is no login by default: anyone who can reach the UI can use it
+(forms are still protected against cross-site requests). Keep port 8443
+on a trusted network, or turn the login on with `auth = true`. Then the
+first start prints a one-time setup token, also stored in
+`<state_dir>/setup-token` (default `/var/lib/bootyard/setup-token`): open the
+UI, enter it and create the admin. Forgot the password? `bootyard
+reset-admin` removes the account and the next start makes a new token.
 
 ```toml
 [ui]
 listen = "0.0.0.0:8443"   # default
 insecure_http = false     # plain HTTP: only behind a TLS proxy, or for tests
+auth = false              # true: require an admin login
 ```
+
+Before exposing bootyard anywhere, read [SECURITY.md](SECURITY.md).
 
 ## License
 

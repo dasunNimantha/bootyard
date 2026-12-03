@@ -72,6 +72,12 @@ async fn serve(
         {
             continue;
         }
+        // Replies to relayed requests go to giaddr: accept only a unicast
+        // relay that sent the request itself or sits on our subnet, so a
+        // forged giaddr can't aim our replies at an arbitrary host.
+        if !req.giaddr.is_unspecified() && !relay_ok(req.giaddr, *rx.from.ip(), &shared.iface) {
+            continue;
+        }
         let ctx = Ctx {
             mode: shared.cfg.dhcp.mode,
             server: shared.iface.addr,
@@ -144,6 +150,49 @@ async fn serve(
                 _ => "dhcp-ack",
             };
             shared.event(Some(req.mac), ip, what, detail);
+        }
+    }
+}
+
+fn relay_ok(giaddr: Ipv4Addr, from: Ipv4Addr, iface: &crate::net::Iface) -> bool {
+    let unicast = !(giaddr.is_loopback()
+        || giaddr.is_multicast()
+        || giaddr.is_broadcast()
+        || giaddr == iface.broadcast()
+        || giaddr == iface.addr);
+    unicast && (from == giaddr || iface.contains(from))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relays() {
+        let iface = crate::net::Iface {
+            index: 2,
+            addr: Ipv4Addr::new(10, 0, 0, 5),
+            netmask: Ipv4Addr::new(255, 255, 255, 0),
+        };
+        let relay = Ipv4Addr::new(10, 1, 0, 1);
+        // The relay itself, or a relay agent on our subnet.
+        assert!(relay_ok(relay, relay, &iface));
+        assert!(relay_ok(relay, Ipv4Addr::new(10, 0, 0, 1), &iface));
+        // A forged giaddr from somewhere else.
+        assert!(!relay_ok(
+            Ipv4Addr::new(8, 8, 8, 8),
+            Ipv4Addr::new(10, 2, 0, 9),
+            &iface
+        ));
+        // Never loopback, multicast, broadcast or ourselves.
+        for g in [
+            Ipv4Addr::LOCALHOST,
+            Ipv4Addr::new(224, 0, 0, 1),
+            Ipv4Addr::BROADCAST,
+            Ipv4Addr::new(10, 0, 0, 255),
+            iface.addr,
+        ] {
+            assert!(!relay_ok(g, Ipv4Addr::new(10, 0, 0, 1), &iface));
         }
     }
 }

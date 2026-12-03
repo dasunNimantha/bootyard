@@ -110,7 +110,7 @@ pub async fn setup_submit(
         return page("The passwords don't match.");
     }
     let pw = field(&p, "password").to_owned();
-    let hash = match tokio::task::spawn_blocking(move || auth::hash_password(&pw)).await {
+    let hash = match auth::kdf(move || auth::hash_password(&pw)).await {
         Ok(Ok(h)) => h,
         Ok(Err(e)) => return page(&e.to_string()),
         Err(e) => return server_error(e),
@@ -171,7 +171,7 @@ pub async fn login_submit(
     // Verify even for unknown accounts, so timing reveals nothing. Failures
     // are throttled per client address (IPv6 per /64), not per account, so
     // nobody can keep the only admin locked out.
-    let good_pw = tokio::task::spawn_blocking(move || auth::verify_password(&pw, &hash))
+    let good_pw = auth::kdf(move || auth::verify_password(&pw, &hash))
         .await
         .unwrap_or(false);
     let Some(a) = admin.filter(|_| good_pw) else {
@@ -304,7 +304,7 @@ pub async fn change_password(
         Err(e) => return server_error(e),
     };
     let (cur, hash) = (field(&p, "current").to_owned(), a.pw_hash.clone());
-    if !tokio::task::spawn_blocking(move || auth::verify_password(&cur, &hash))
+    if !auth::kdf(move || auth::verify_password(&cur, &hash))
         .await
         .unwrap_or(false)
     {
@@ -314,7 +314,7 @@ pub async fn change_password(
         return settings_view(&st, &sess, Some("The new passwords don't match.".into()));
     }
     let pw = field(&p, "password").to_owned();
-    let new_hash = match tokio::task::spawn_blocking(move || auth::hash_password(&pw)).await {
+    let new_hash = match auth::kdf(move || auth::hash_password(&pw)).await {
         Ok(Ok(h)) => h,
         Ok(Err(e)) => return settings_view(&st, &sess, Some(e.to_string())),
         Err(e) => return server_error(e),

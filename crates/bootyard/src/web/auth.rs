@@ -79,6 +79,23 @@ pub fn verify_password(pw: &str, phc: &str) -> bool {
     }
 }
 
+/// At most this many Argon2 computations at once (each uses about 19 MiB),
+/// so a burst of login attempts can't exhaust memory or the blocking pool.
+const KDF_CONCURRENCY: usize = 2;
+
+/// Runs a password hash or verification on the blocking pool, waiting for
+/// one of the [`KDF_CONCURRENCY`] slots first.
+pub async fn kdf<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    static SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(KDF_CONCURRENCY);
+    let _slot = SLOTS
+        .acquire()
+        .await
+        .expect("the semaphore is never closed");
+    tokio::task::spawn_blocking(f).await
+}
+
 /// A valid hash of a random password, verified against when the username is
 /// unknown so both cases take the same time.
 pub fn dummy_hash() -> &'static str {

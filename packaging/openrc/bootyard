@@ -13,7 +13,7 @@ capabilities="^cap_net_bind_service"
 umask=0077
 output_log="/var/log/bootyard/bootyard.log"
 error_log="/var/log/bootyard/bootyard.log"
-rc_ulimit="-c 0"
+rc_ulimit="-c 0 -n 8192"
 
 depend() {
 	need net

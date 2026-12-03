@@ -37,6 +37,16 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 MemoryDenyWriteExecute=yes
 SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+SystemCallErrorNumber=EPERM
+ProtectProc=invisible
+ProcSubset=pid
+RemoveIPC=yes
+PrivateIPC=yes
+# Bounds: NBD allows 256 clients, TFTP 4 per client.
+LimitNOFILE=8192
+TasksMax=1024
 LimitCORE=0
 
 [Install]

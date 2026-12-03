@@ -44,17 +44,28 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      id-token: write
+      attestations: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: dist
           merge-multiple: true
+      # The service files are release assets too, so install.sh verifies
+      # everything it installs against SHA256SUMS.
       - name: Checksums
-        run: cd dist && sha256sum bootyard-* > SHA256SUMS && cat SHA256SUMS
+        run: |
+          cp install.sh dist/
+          cp packaging/systemd/bootyard.service dist/bootyard.service
+          cp packaging/openrc/bootyard dist/bootyard.openrc
+          cd dist && sha256sum bootyard-* install.sh > SHA256SUMS && cat SHA256SUMS
+      # Signed build provenance: `gh attestation verify <file> -R <repo>`.
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/*
       - name: Create release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          cp install.sh dist/
           gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes

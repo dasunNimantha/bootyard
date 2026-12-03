@@ -46,6 +46,11 @@ while [ $# -gt 0 ]; do
 	esac
 done
 case "$dhcp" in proxy|full|off) ;; *) die "--dhcp must be proxy, full or off" ;; esac
+# Both end up in config.toml and in shell commands: no quotes, backslashes
+# or control characters.
+case "$iso_dir" in /*) ;; *) die "--iso-dir must be an absolute path" ;; esac
+case "$iso_dir" in *[\'\"\\]*|*[[:cntrl:]]*) die "--iso-dir must not contain quotes, backslashes or control characters" ;; esac
+case "$iface" in *[!A-Za-z0-9._@-]*) die "--interface: not an interface name" ;; esac
 
 [ "$(id -u)" = 0 ] || die "run as root"
 
@@ -85,6 +90,20 @@ else
 	export DEBIAN_FRONTEND=noninteractive
 	command -v curl >/dev/null 2>&1 || { apt-get update -qq; apt-get install -y -qq --no-install-recommends ca-certificates curl >/dev/null; }
 fi
+if [ "$version" = latest ]; then base="https://github.com/$REPO/releases/latest/download"
+else base="https://github.com/$REPO/releases/download/$version"; fi
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+sums_fetched=0
+# Downloads a release asset into $tmp and checks it against SHA256SUMS.
+download() { # asset
+	if [ "$sums_fetched" = 0 ]; then
+		curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || die "checksum download failed"
+		sums_fetched=1
+	fi
+	curl -fsSL -o "$tmp/$1" "$base/$1" || die "download of $1 failed"
+	(cd "$tmp" && grep " $1\$" SHA256SUMS | sha256sum -c -) >/dev/null 2>&1 || die "checksum mismatch for $1"
+}
 if [ -n "$binary" ]; then
 	install -m 0755 "$binary" "$BIN.new"
 else
@@ -93,15 +112,9 @@ else
 	aarch64|arm64) arch=aarch64 ;;
 	*) die "no release build for $(uname -m); build from source and use --binary" ;;
 	esac
-	if [ "$version" = latest ]; then base="https://github.com/$REPO/releases/latest/download"
-	else base="https://github.com/$REPO/releases/download/$version"; fi
-	tmp=$(mktemp -d)
-	trap 'rm -rf "$tmp"' EXIT
 	asset="bootyard-$arch-linux-musl"
 	say "downloading $asset ($version)"
-	curl -fsSL -o "$tmp/$asset" "$base/$asset" || die "download failed"
-	curl -fsSL -o "$tmp/SHA256SUMS" "$base/SHA256SUMS" || die "checksum download failed"
-	(cd "$tmp" && grep " $asset\$" SHA256SUMS | sha256sum -c -) >/dev/null || die "checksum mismatch"
+	download "$asset"
 	install -m 0755 "$tmp/$asset" "$BIN.new"
 fi
 "$BIN.new" --version >/dev/null || die "the binary doesn't run on this system"
@@ -148,31 +161,25 @@ chmod 0640 "$ETC/config.toml"
 if [ ! -d "$iso_dir" ]; then
 	install -d -m 0755 "$iso_dir"
 	say "created $iso_dir: put ISO files there (folders become submenus)"
-elif ! su -s /bin/sh "$USER_NAME" -c "test -r '$iso_dir' && test -x '$iso_dir'" 2>/dev/null; then
+elif ! su -s /bin/sh "$USER_NAME" -c 'test -r "$1" && test -x "$1"' -- sh "$iso_dir" 2>/dev/null; then
 	say "warning: the $USER_NAME user can't read $iso_dir; give it read access (bootyard never changes your files)"
 fi
 
-# 3. Service. Packaging files come from this script's folder, or from the
-# release being installed.
+# 3. Service. The service file comes from this script's folder, or from the
+# release being installed (verified like the binary).
 src=$(dirname "$0")/packaging
-ref=""
-fetch() { # repo-path dest mode
-	if [ -f "$src/$1" ]; then install -m "$3" "$src/$1" "$2"; return; fi
-	if [ -z "$ref" ]; then
-		if [ "$version" = latest ]; then
-			ref=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest" | sed -n 's|.*/tag/||p')
-			[ -n "$ref" ] || die "cannot find the latest release"
-		else ref=$version; fi
-	fi
-	curl -fsSL -o "$2" "https://raw.githubusercontent.com/$REPO/$ref/packaging/$1" && chmod "$3" "$2"
+fetch() { # repo-path release-asset dest mode
+	if [ -f "$src/$1" ]; then install -m "$4" "$src/$1" "$3"; return; fi
+	download "$2"
+	install -m "$4" "$tmp/$2" "$3"
 }
 if [ "$init" = systemd ]; then
-	fetch systemd/bootyard.service /etc/systemd/system/bootyard.service 0644
+	fetch systemd/bootyard.service bootyard.service /etc/systemd/system/bootyard.service 0644
 	systemctl daemon-reload
 	systemctl enable bootyard >/dev/null 2>&1
 	systemctl restart bootyard
 else
-	fetch openrc/bootyard /etc/init.d/bootyard 0755
+	fetch openrc/bootyard bootyard.openrc /etc/init.d/bootyard 0755
 	rc-update add bootyard default >/dev/null 2>&1
 	rc-service bootyard restart >/dev/null 2>&1 || rc-service bootyard start
 fi
