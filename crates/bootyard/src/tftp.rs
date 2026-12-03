@@ -40,8 +40,13 @@ const MAX_TRANSFERS: usize = 64;
 /// The file contents for a requested path, if any.
 pub type Resolver = Arc<dyn Fn(&str, Ipv4Addr) -> Option<Arc<[u8]>> + Send + Sync>;
 
+/// Transfers one client address may have running at once.
+const MAX_PER_PEER: usize = 4;
+
 pub async fn serve(sock: UdpSocket, local: Ipv4Addr, resolve: Resolver) -> std::io::Result<()> {
     let limit = Arc::new(Semaphore::new(MAX_TRANSFERS));
+    let per_peer: Arc<std::sync::Mutex<std::collections::HashMap<Ipv4Addr, usize>>> =
+        Arc::default();
     let mut buf = vec![0u8; 1500];
     loop {
         let (n, peer) = sock.recv_from(&mut buf).await?;
@@ -53,13 +58,47 @@ pub async fn serve(sock: UdpSocket, local: Ipv4Addr, resolve: Resolver) -> std::
             tracing::warn!(%peer, "TFTP: too many transfers, dropping request");
             continue;
         };
+        {
+            let mut g = per_peer.lock().unwrap_or_else(|e| e.into_inner());
+            let n = g.entry(*peer.ip()).or_insert(0);
+            if *n >= MAX_PER_PEER {
+                tracing::warn!(%peer, "TFTP: too many transfers from this address");
+                continue;
+            }
+            *n += 1;
+        }
         let resolve = resolve.clone();
+        let per_peer = per_peer.clone();
+        let ip = *peer.ip();
         tokio::spawn(async move {
             let _permit = permit;
-            if let Err(e) = transfer(req, peer.into(), local, resolve).await {
+            let _release = PeerSlot(per_peer, ip);
+            // Boot loaders are at most a few MB: a transfer that takes this
+            // long is stuck or hostile.
+            let deadline = Duration::from_secs(300);
+            if let Ok(Err(e)) = timeout(deadline, transfer(req, peer.into(), local, resolve)).await
+            {
                 tracing::debug!(%peer, "TFTP transfer ended: {e}");
             }
         });
+    }
+}
+
+/// Gives a per-address transfer slot back when the transfer ends.
+struct PeerSlot(
+    Arc<std::sync::Mutex<std::collections::HashMap<Ipv4Addr, usize>>>,
+    Ipv4Addr,
+);
+
+impl Drop for PeerSlot {
+    fn drop(&mut self) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = g.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                g.remove(&self.1);
+            }
+        }
     }
 }
 
@@ -137,7 +176,9 @@ async fn transfer(
         return Ok(());
     };
     let blksize = req.blksize.map_or(512, |b| b.min(MAX_BLKSIZE));
-    let wait = Duration::from_secs(req.timeout.unwrap_or(1));
+    // The client may ask for up to 255 s; waiting that long per packet would
+    // let a few requests hold every transfer slot.
+    let wait = Duration::from_secs(req.timeout.unwrap_or(1).min(5));
     let window = req.windowsize.map_or(1, |w| w.min(MAX_WINDOW));
     let mut recv = vec![0u8; 1500];
 

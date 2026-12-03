@@ -144,14 +144,22 @@ fn serve(path: PathBuf) -> Result<(), String> {
             Arc::new(move |p: &str, ip: Ipv4Addr| boot::tftp_file(&s, p, ip));
         let tftp_task = tftp::serve(tftp_sock, iface.addr, resolve);
 
-        let http_addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, shared.cfg.http_port));
-        let listener = tokio::net::TcpListener::bind(http_addr)
-            .await
+        // Boot services listen on the boot interface's address only: other
+        // networks of a multi-homed host can't reach them.
+        let http_addr = SocketAddr::from((iface.addr, shared.cfg.http_port));
+        let listener = std::net::TcpListener::bind(http_addr)
             .map_err(|e| format!("HTTP bind {http_addr}: {e}"))?;
+        listener.set_nonblocking(true).map_err(|e| e.to_string())?;
         let app = http::router(shared.clone()).into_make_service_with_connect_info::<SocketAddr>();
-        let http_task = async move { axum::serve(listener, app).await };
+        // A client that stalls before sending its request headers is
+        // dropped after 30 s.
+        let mut http_server = axum_server::from_tcp(listener)
+            .map_err(|e| format!("HTTP {http_addr}: {e}"))?
+            .http1_only();
+        bootyard::web::timeouts(http_server.http_builder());
+        let http_task = async move { http_server.serve(app).await };
 
-        let nbd_addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, shared.cfg.nbd_port));
+        let nbd_addr = SocketAddr::from((iface.addr, shared.cfg.nbd_port));
         let nbd_listener = tokio::net::TcpListener::bind(nbd_addr)
             .await
             .map_err(|e| format!("NBD bind {nbd_addr}: {e}"))?;
@@ -163,8 +171,9 @@ fn serve(path: PathBuf) -> Result<(), String> {
         let smb_port = shared.cfg.windows.smb_port;
         // SMB (Windows) and the admin UI are not needed to boot Linux images:
         // if they fail (a port already taken), log it and keep booting.
+        let smb_ip = iface.addr;
         let smb_task = async move {
-            if let Err(e) = bootyard::smb::serve(&smb_dir, smb_port, &smb_password).await {
+            if let Err(e) = bootyard::smb::serve(&smb_dir, smb_ip, smb_port, &smb_password).await {
                 tracing::error!("SMB share stopped, Windows images can't start Setup: {e}");
             }
             std::future::pending::<()>().await

@@ -68,17 +68,44 @@ pub trait Exports: Send + Sync + 'static {
     fn attached(&self, _peer: SocketAddr, _name: &str) {}
 }
 
+/// At most this many NBD connections at once (each live system uses one).
+const MAX_CONNECTIONS: usize = 256;
+/// A connection with no request for this long is closed (the kernel client
+/// reconnects when needed).
+const IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
+
 pub async fn serve(listener: TcpListener, exports: Arc<dyn Exports>) -> std::io::Result<()> {
+    let limit = Arc::new(tokio::sync::Semaphore::new(MAX_CONNECTIONS));
     loop {
-        let (sock, peer) = listener.accept().await?;
+        let (sock, peer) = match listener.accept().await {
+            Ok(c) => c,
+            Err(e) => {
+                // Out of file descriptors and the like: wait, don't exit.
+                tracing::warn!("NBD accept: {e}");
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                continue;
+            }
+        };
+        let Ok(permit) = limit.clone().try_acquire_owned() else {
+            tracing::warn!(%peer, "NBD: too many connections, refusing");
+            continue;
+        };
         let _ = sock.set_nodelay(true);
         let exports = exports.clone();
         tokio::spawn(async move {
+            let _permit = permit;
             if let Err(e) = connection(sock, peer, exports).await {
                 tracing::debug!(%peer, "NBD connection ended: {e}");
             }
         });
     }
+}
+
+/// Reads the next request header field, closing idle connections.
+async fn idle_read_u32<R: AsyncReadExt + Unpin>(r: &mut R) -> std::io::Result<u32> {
+    tokio::time::timeout(IDLE, r.read_u32())
+        .await
+        .map_err(|_| std::io::Error::new(std::io::ErrorKind::TimedOut, "idle"))?
 }
 
 async fn connection(
@@ -111,7 +138,7 @@ async fn connection(
         match opt {
             OPT_EXPORT_NAME => {
                 let name = String::from_utf8_lossy(&data).into_owned();
-                let Some(e) = exports.get(&name) else {
+                let Some(e) = lookup(&exports, &name).await else {
                     // No error reply exists for this option: hang up.
                     return Ok(());
                 };
@@ -128,7 +155,7 @@ async fn connection(
                     reply(&mut w, opt, REP_ERR_INVALID, &[]).await?;
                     continue;
                 };
-                let Some(e) = exports.get(&name) else {
+                let Some(e) = lookup(&exports, &name).await else {
                     reply(&mut w, opt, REP_ERR_UNKNOWN, b"no such export").await?;
                     continue;
                 };
@@ -149,7 +176,11 @@ async fn connection(
                 }
             }
             OPT_LIST => {
-                for n in exports.names() {
+                let ex = exports.clone();
+                let names = tokio::task::spawn_blocking(move || ex.names())
+                    .await
+                    .unwrap_or_default();
+                for n in names {
                     let mut d = (n.len() as u32).to_be_bytes().to_vec();
                     d.extend_from_slice(n.as_bytes());
                     reply(&mut w, opt, REP_SERVER, &d).await?;
@@ -168,7 +199,7 @@ async fn connection(
 
     // Transmission.
     loop {
-        if r.read_u32().await? != REQUEST_MAGIC {
+        if idle_read_u32(&mut r).await? != REQUEST_MAGIC {
             return Ok(());
         }
         let _flags = r.read_u16().await?;
@@ -223,6 +254,16 @@ async fn connection(
             }
         }
     }
+}
+
+/// Export lookups scan the library (blocking file system work).
+async fn lookup(exports: &Arc<dyn Exports>, name: &str) -> Option<Export> {
+    let ex = exports.clone();
+    let name = name.to_string();
+    tokio::task::spawn_blocking(move || ex.get(&name))
+        .await
+        .ok()
+        .flatten()
 }
 
 fn parse_info(d: &[u8]) -> Option<(String, Vec<u16>)> {

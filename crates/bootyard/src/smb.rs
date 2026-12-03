@@ -43,10 +43,10 @@ pub fn password(state_dir: &Path) -> std::io::Result<String> {
     Ok(p)
 }
 
-pub async fn serve(iso_dir: &Path, port: u16, password: &str) -> std::io::Result<()> {
+pub async fn serve(iso_dir: &Path, ip: Ipv4Addr, port: u16, password: &str) -> std::io::Result<()> {
     let backend = LocalFsBackend::new(iso_dir)?;
     let server = SmbServer::builder()
-        .listen(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port)))
+        .listen(SocketAddr::from((ip, port)))
         .user(USER, password)
         .require_signing(true)
         // A client that restarts (WinPE after a reset) reuses its address and

@@ -128,6 +128,12 @@ impl Shared {
     /// Records a step of a client's boot.
     pub fn event(&self, mac: Option<Mac>, ip: Option<Ipv4Addr>, stage: &str, detail: String) {
         let at = now();
+        // Details can come from clients: no line breaks into logs.
+        let detail: String = detail
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .take(300)
+            .collect();
         let mut g = self.lock();
         // The client's MAC, when known or found by its address.
         let known = match (mac, ip) {
@@ -160,6 +166,17 @@ impl Shared {
             }
         }
         tracing::info!(client = %client, stage, "{detail}");
+        g.events.push_back(Event {
+            at,
+            client: client.clone(),
+            stage: stage.into(),
+            detail: detail.clone(),
+        });
+        while g.events.len() > MAX_EVENTS {
+            g.events.pop_front();
+        }
+        // The database write happens outside the lock.
+        drop(g);
         if let Some(store) = &self.store {
             // A failing database must never stop a boot: log and go on.
             let ip = ip.map(|i| i.to_string());
@@ -173,15 +190,6 @@ impl Shared {
             ) {
                 tracing::warn!("recording boot event: {e}");
             }
-        }
-        g.events.push_back(Event {
-            at,
-            client,
-            stage: stage.into(),
-            detail,
-        });
-        while g.events.len() > MAX_EVENTS {
-            g.events.pop_front();
         }
     }
 

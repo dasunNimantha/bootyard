@@ -53,6 +53,7 @@ pub type Hook = Arc<dyn Fn(&str, &Analysis) -> Vec<u8> + Send + Sync>;
 
 pub struct Library {
     root: PathBuf,
+    scanned: Mutex<Option<(std::time::Instant, Arc<Vec<Image>>)>>,
     /// The cpio appended to every Linux initrd (the boot hook).
     hook: Hook,
     cache: Mutex<HashMap<String, (Stamp, Status)>>,
@@ -76,6 +77,7 @@ impl Library {
     pub fn new(root: PathBuf, hook: Hook) -> Self {
         Library {
             root,
+            scanned: Mutex::new(None),
             hook,
             cache: Mutex::new(HashMap::new()),
         }
@@ -83,6 +85,18 @@ impl Library {
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, (Stamp, Status)>> {
         self.cache.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn listing(&self) -> Arc<Vec<Image>> {
+        let mut g = self.scanned.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, v)) = g.as_ref()
+            && at.elapsed() < Duration::from_secs(2)
+        {
+            return v.clone();
+        }
+        let v = Arc::new(catalog::scan(&self.root));
+        *g = Some((std::time::Instant::now(), v.clone()));
+        v
     }
 
     /// The images now, analysing any that are new or changed (blocking:
@@ -117,7 +131,11 @@ impl Library {
         if recent {
             return Status::Copying;
         }
-        let status = match iso::analyze(&path) {
+        // A panic in the ISO parsers (a crafted image) marks this image
+        // failed instead of taking every boot service down.
+        let analysed = std::panic::catch_unwind(|| iso::analyze(&path))
+            .unwrap_or_else(|_| Err("the ISO could not be read (parser error)".into()));
+        let status = match analysed {
             Ok(a) => {
                 let extra = if a.kind == iso::Kind::Linux {
                     (self.hook)(&img.rel, &a)
@@ -145,7 +163,8 @@ impl Library {
 
     /// The ready image at `rel`, if any.
     pub fn ready(&self, rel: &str) -> Option<(PathBuf, Arc<Ready>)> {
-        let images = catalog::scan(&self.root);
+        // sanboot reads thousands of ranges: reuse a listing up to 2 s old.
+        let images = self.listing();
         let img = catalog::find(&images, rel)?;
         match self.status(img) {
             Status::Ready(r) => Some((self.root.join(&img.rel), r)),
