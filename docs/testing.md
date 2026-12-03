@@ -8,6 +8,35 @@ block rollover, write refusal), HTTP Range, menu generation, the catalog and
 the virtual TFTP paths. Run `ci/fetch-assets.sh` first: the loaders are
 embedded at build time.
 
+### Admin UI
+
+`src/web/tests.rs` drives the admin router in-process (tower `oneshot`, no
+sockets): setup with the token, login and its per-address throttle, CSRF
+rejection, pages needing a session (htmx gets `HX-Redirect`), escaping,
+boot once (writes `<state_dir>/next/<mac>`, refuses unknown images and
+`../` paths, is used by the next menu once), the per-machine default
+changing the generated menu, the events pager, forgetting a machine, the
+embedded assets and the password change ending sessions. `src/store.rs`
+has its own tests for the SQLite store.
+
+A quick manual check without root, in a user and network namespace (only
+`lo` exists there):
+
+    cat > /tmp/by.toml <<EOF
+    interface = "lo"
+    iso_dir = "/tmp/by/iso"
+    state_dir = "/tmp/by/state"
+    [dhcp]
+    mode = "off"
+    [windows]
+    smb_port = 1445
+    [ui]
+    listen = "127.0.0.1:8443"
+    EOF
+    mkdir -p /tmp/by/iso && unshare -rn sh -c 'ip link set lo up; target/debug/bootyard serve --config /tmp/by.toml & sleep 2; curl -sk https://127.0.0.1:8443/setup | grep -c "Setup token"; kill %1'
+
+The log shows the setup token on the first start.
+
 ## Real firmware on Proxmox
 
 Everything that talks to firmware is checked on real firmware.
