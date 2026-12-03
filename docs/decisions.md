@@ -1,0 +1,28 @@
+# Component choices
+
+Criteria, in order:
+1. **Compatibility with real clients:** PXE ROMs, OVMF/AAVMF, iPXE, WinPE, Linux initrds.
+2. Correctness and standards coverage.
+3. Maintenance and adoption.
+4. License (GPL-3.0-or-later compatible).
+5. Works in a static musl build and unprivileged.
+
+Everything that talks to firmware is checked against real clients in the pve test bed, not just unit tests.
+
+| Area | Choice | Why / alternatives rejected |
+|---|---|---|
+| Async runtime | tokio | Everything else (axum, hyper, smb-server) is tokio-based. async-tftp's smol runtime would add a second reactor. |
+| DHCPv4/v6 parsing | **dhcproto 0.15** (decode only) | 1.1M downloads, used by dora. It also tolerates malformed client packets, which PXE ROMs send. |
+| DHCP replies | **own encoder** | dhcproto sorts options by code (53 not first), doesn't pad to the 300-byte BOOTP minimum, and has no option overload. Old PXE ROMs are picky about all three. Replies copy dnsmasq's layout (53, 54, 51, 1, 3, 6, … then PXE 60/43/66/67, End, pad to 300) and honour option 57 (max size) and 55 (requested list). dnsmasq is the most widely PXE-tested server, and its replies are the byte-level reference in our tests. |
+| Per-interface sockets | **nix** (IP_PKTINFO in recvmsg/sendmsg) | Picks the interface without SO_BINDTODEVICE, which needs CAP_NET_RAW. socket2 has no cmsg helpers. |
+| TFTP | **own read-only server** on tokio | We need virtual files per client (shim always asks for `/ipxe.efi`; we answer per architecture). We also need the firmware quirks right: tsize probe then ERROR 8, blksize clamped to MTU, block-number rollover, duplicate-ACK handling, windowsize (RFC 7440). async-tftp: smol runtime, no server windowsize. tftpd: thread-per-transfer and real files only. Tested against OVMF, SeaBIOS + iPXE ROM, tftp-hpa, atftp and curl. |
+| HTTP | axum 0.8 + hyper, own Range handling (`http-range-header`) | Range on virtual ISOs (overlays) can't use tower-http's ServeFile. iPXE, OVMF HTTP Boot and wimboot only need single ranges. |
+| ISO 9660 / Joliet / RR / El Torito / UDF | **hadris-iso / hadris-udf =3.0.0-rc.4**, behind our own `iso` module | The only maintained crates that expose directory-record and extent locations (`records()` / `extents()`), which we need to repoint an initrd. Spike S2 read all 7 test ISOs. Pinned exactly because it's an rc. cdfs and iso9660 are incomplete. |
+| squashfs (NIC modules from live ISOs) | backhand | 560k downloads, pure Rust, all squashfs compressors. |
+| cpio (initrd hook archive) | cpio (newc writer) | 1.5M downloads, trivial format. Output verified with GNU cpio and the kernel. |
+| Compression | flate2 (miniz_oxide), lzma-rust2, ruzstd, lz4_flex | Pure Rust, static-musl friendly, all widely used. |
+| SMB 3.1.1 for WinPE | **fork of smb-server 0.12 (MIT) in the workspace**, read-only backend over the ISO's UDF tree | Spike S3: WinPE needs SMB 3.1.1 + signing + a real user. Tested 2026-12-03 against Windows 11 24H2 WinPE: Samba works first try; smb-server negotiates 3.1.1, NTLM and signing correctly, but dropped the first 11 connections and `setup.exe` exited at once (some info classes answered "not supported"). We fork it rather than start from scratch, and fix the gaps against a Samba capture of the same session as the reference. |
+| NBD (Linux root) | own server (newstyle, fixed, read-only, structured replies optional) | The protocol is small. `nbd` is sync and stale; tokio-nbd is GPL but minimal. Tested against nbd-client and the kernel's nbd.ko. |
+| iSCSI (optional transport) | iscsi-target 1.0 evaluated later | Not needed for Windows (S3). |
+| Boot loaders | upstream iPXE 2.0.0 + wimboot 2.9.0, Microsoft-signed, pinned sha256 | No fork: Secure Boot with no MOK (S1). |
+| Config / storage / UI | toml, rusqlite (bundled), askama + htmx, rustls via axum-server | Same proven stack as stashd and cubbyd. |
