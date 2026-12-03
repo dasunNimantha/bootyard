@@ -47,8 +47,9 @@ pub struct Item {
     pub status: Status,
 }
 
-/// Builds the cpio appended to a Linux image's initrds.
-pub type Hook = Arc<dyn Fn(&Analysis) -> Vec<u8> + Send + Sync>;
+/// Builds the cpio appended to a Linux image's initrds, given the image's
+/// path relative to the library.
+pub type Hook = Arc<dyn Fn(&str, &Analysis) -> Vec<u8> + Send + Sync>;
 
 pub struct Library {
     root: PathBuf,
@@ -119,11 +120,11 @@ impl Library {
         let status = match iso::analyze(&path) {
             Ok(a) => {
                 let extra = if a.kind == iso::Kind::Linux {
-                    (self.hook)(&a)
+                    (self.hook)(&img.rel, &a)
                 } else {
                     Vec::new()
                 };
-                let image = iso::extend_initrds(st.size, &a, &extra);
+                let image = iso::boot_image(st.size, &a, &extra);
                 tracing::info!(image = %img.rel, "{}", a.summary());
                 Status::Ready(Arc::new(Ready {
                     analysis: a,
@@ -168,6 +169,24 @@ pub fn empty_cpio() -> Vec<u8> {
     crate::cpio::Newc::new().finish()
 }
 
+impl crate::nbd::Exports for Library {
+    fn get(&self, name: &str) -> Option<crate::nbd::Export> {
+        let (file, ready) = self.ready(name)?;
+        Some(crate::nbd::Export {
+            file,
+            image: ready.image.clone(),
+        })
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.items()
+            .into_iter()
+            .filter(|i| matches!(i.status, Status::Ready(_)))
+            .map(|i| i.image.rel)
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,7 +197,7 @@ mod tests {
         let iso = crate::iso::tests::make_iso(d.path());
         let lib = Library::new(
             d.path().to_path_buf(),
-            Arc::new(|_: &Analysis| empty_cpio()),
+            Arc::new(|_: &str, _: &Analysis| empty_cpio()),
         );
         // Just written: still settling.
         let items = lib.items();

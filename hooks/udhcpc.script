@@ -1,0 +1,21 @@
+#!/bootyard/busybox sh
+# udhcpc event script for the bootyard hook: configure the interface.
+BB=/bootyard/busybox
+case "$1" in
+deconfig)
+	$BB ip addr flush dev "$interface" 2>/dev/null
+	$BB ip link set "$interface" up
+	;;
+bound|renew)
+	$BB ip addr flush dev "$interface" 2>/dev/null
+	$BB ip addr add "$ip/${mask:-24}" ${broadcast:+broadcast $broadcast} dev "$interface"
+	if [ -n "$router" ]; then
+		for r in $router; do $BB ip route add default via "$r" dev "$interface" 2>/dev/null && break; done
+	fi
+	if [ -n "$dns" ]; then
+		: >/etc/resolv.conf 2>/dev/null
+		for d in $dns; do echo "nameserver $d" >>/etc/resolv.conf 2>/dev/null; done
+	fi
+	;;
+esac
+exit 0

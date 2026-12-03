@@ -74,11 +74,21 @@ pub fn now() -> u64 {
 
 impl Shared {
     pub fn new(cfg: Config, iface: Iface) -> Self {
-        // Slice 2: Linux initrds get an empty cpio (exercises the virtual
-        // image path); slice 3 replaces it with the boot hook.
+        let (server, http_port, nbd_port) = (iface.addr, cfg.http_port, cfg.nbd_port);
         let library = std::sync::Arc::new(crate::library::Library::new(
             cfg.iso_dir.clone(),
-            std::sync::Arc::new(|_: &crate::iso::Analysis| crate::library::empty_cpio()),
+            std::sync::Arc::new(move |rel: &str, a: &crate::iso::Analysis| {
+                // Only x86-64 has a hook build so far.
+                if !a.bios && !a.efi.contains(&crate::arch::Arch::X64Efi) {
+                    return Vec::new();
+                }
+                crate::hook::cpio(&crate::hook::HookConfig {
+                    server,
+                    http_port,
+                    nbd_port,
+                    export: rel,
+                })
+            }),
         ));
         Shared {
             cfg,

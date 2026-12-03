@@ -19,9 +19,13 @@ exact versions and sha256 digests are pinned in assets/manifest.toml.
   Microsoft for UEFI Secure Boot.
 - wimboot v2.9.0 (https://ipxe.org/wimboot), GPL-2.0-or-later.
   Source: https://github.com/ipxe/wimboot/tree/v2.9.0
+- BusyBox 1.38.0 (https://busybox.net), GPL-2.0-only, built from the
+  pinned source by ci/build-busybox.sh and included in the Linux initrd
+  hook. Source: https://busybox.net/downloads/busybox-1.38.0.tar.bz2
 
-The Linux initrd hook scripts in hooks/ are derived from Ventoy
-(https://github.com/ventoy/Ventoy), Copyright (C) longpanda
-<admin@ventoy.net>, GPL-3.0-or-later.
+The hook scripts in hooks/ are bootyard's own. Distribution-specific hooks
+adapted from Ventoy (https://github.com/ventoy/Ventoy, Copyright (C)
+longpanda <admin@ventoy.net>, GPL-3.0-or-later) will be marked as such in
+their headers.
 
 bootyard is not affiliated with Ventoy or iVentoy.

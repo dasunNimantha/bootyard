@@ -65,6 +65,10 @@ pub struct Analysis {
     pub efi_unsigned: Vec<Arch>,
     /// Linux: initrds to extend (microcode images excluded).
     pub initrds: Vec<FileRef>,
+    /// Linux: boot loader configs naming them, with their text (the kernel
+    /// command lines get the hook's `rdinit=`).
+    #[serde(skip)]
+    pub configs: Vec<(FileRef, String)>,
 }
 
 impl Analysis {
@@ -256,6 +260,7 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
             efi,
             efi_unsigned,
             initrds: Vec::new(),
+            configs: Vec::new(),
         });
     }
     // An EFI boot image with no loader in the tree: assume x64, the only
@@ -275,6 +280,7 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
     }
     let mut seen = Vec::new();
     let mut paths: Vec<String> = Vec::new();
+    let mut texts: Vec<(String, String)> = Vec::new();
     while let Some(c) = configs.pop() {
         if seen.contains(&c) || seen.len() > 64 {
             continue;
@@ -287,7 +293,11 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
         let dir = c
             .rsplit_once('/')
             .map_or("/", |(d, _)| if d.is_empty() { "/" } else { d });
-        for p in cfg::initrd_paths(&text, dir) {
+        let found = cfg::initrd_paths(&text, dir);
+        if !found.is_empty() {
+            texts.push((c.clone(), text.to_string()));
+        }
+        for p in found {
             if !paths.contains(&p) {
                 paths.push(p);
             }
@@ -305,12 +315,19 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
             efi,
             efi_unsigned,
             initrds: Vec::new(),
+            configs: Vec::new(),
         });
     }
     let mut initrds = Vec::new();
     for p in paths {
         if let Some(f) = file_ref(path, &mut iso, &p)? {
             initrds.push(f);
+        }
+    }
+    let mut configs = Vec::new();
+    for (p, text) in texts {
+        if let Some(f) = file_ref(path, &mut iso, &p)? {
+            configs.push((f, text));
         }
     }
     Ok(Analysis {
@@ -321,6 +338,7 @@ pub fn analyze(path: &Path) -> Result<Analysis, Error> {
         efi,
         efi_unsigned,
         initrds,
+        configs,
     })
 }
 
@@ -424,18 +442,46 @@ pub fn extend_initrds(base_len: u64, a: &Analysis, extra: &[u8]) -> VirtualImage
         return v;
     }
     for f in &a.initrds {
-        let new_len = f.len + extra.len() as u64;
-        let Ok(new_len32) = u32::try_from(new_len) else {
-            continue;
-        };
-        let at = v.append(f.offset, f.len, extra);
-        let lba = (at / SECTOR) as u32;
-        let fields = dir_record_extent(lba, new_len32);
-        for r in &f.records {
-            v.patch(r + 2, &fields);
+        // The kernel only takes a following archive at a 4-byte aligned
+        // offset (and skips zeros before it): pad the original initrd.
+        let pad = (512 - f.len % 512) % 512;
+        let mut data = vec![0u8; pad as usize];
+        data.extend_from_slice(extra);
+        relocate(&mut v, f, f.len, &data);
+    }
+    v
+}
+
+/// The kernel parameter that starts the bootyard hook first.
+pub const HOOK_PARAM: &str = "rdinit=/bootyard/init";
+
+/// The image a Linux client boots: initrds extended by `hook` and every
+/// kernel command line given `rdinit=/bootyard/init`.
+pub fn boot_image(base_len: u64, a: &Analysis, hook: &[u8]) -> VirtualImage {
+    let mut v = extend_initrds(base_len, a, hook);
+    if hook.is_empty() {
+        return v;
+    }
+    for (f, text) in &a.configs {
+        if let Some(new) = cfg::add_kernel_param(text, HOOK_PARAM) {
+            relocate(&mut v, f, 0, new.as_bytes());
         }
     }
     v
+}
+
+/// Gives file `f` new contents past the end of the image (its first `keep`
+/// bytes, then `extra`) and points its directory records there.
+fn relocate(v: &mut VirtualImage, f: &FileRef, keep: u64, extra: &[u8]) {
+    let new_len = keep + extra.len() as u64;
+    let Ok(new_len32) = u32::try_from(new_len) else {
+        return;
+    };
+    let at = v.append(f.offset, keep, extra);
+    let fields = dir_record_extent((at / SECTOR) as u32, new_len32);
+    for r in &f.records {
+        v.patch(r + 2, &fields);
+    }
 }
 
 #[cfg(test)]
@@ -547,6 +593,7 @@ pub mod tests {
         let out = d.path().join("virtual.iso");
         std::fs::write(&out, &bytes).unwrap();
         let mut want = vec![0x42u8; 5000];
+        want.resize(5120, 0); // padded to 512
         want.extend_from_slice(extra);
         let probe = IsoFs::mount(FileDevice::open(&out).unwrap(), MountOptions::new()).unwrap();
         for ns in probe.namespaces().iter().collect::<Vec<_>>() {
@@ -567,6 +614,33 @@ pub mod tests {
         // The original file is unchanged.
         let a2 = analyze(&iso).unwrap();
         assert_eq!(a2.initrds[0].len, 5000);
+    }
+
+    #[test]
+    fn boot_image_adds_the_hook_param() {
+        let d = tempfile::tempdir().unwrap();
+        let iso = make_iso(d.path());
+        let a = analyze(&iso).unwrap();
+        assert_eq!(a.configs.len(), 1);
+        let base_len = std::fs::metadata(&iso).unwrap().len();
+        let v = boot_image(base_len, &a, b"HOOK");
+        let file = std::fs::File::open(&iso).unwrap();
+        let out = d.path().join("virtual.iso");
+        std::fs::write(&out, v.materialize(&file).unwrap()).unwrap();
+        let probe = IsoFs::mount(FileDevice::open(&out).unwrap(), MountOptions::new()).unwrap();
+        for ns in probe.namespaces().iter().collect::<Vec<_>>() {
+            let mut t =
+                IsoFs::mount_namespace(FileDevice::open(&out).unwrap(), MountOptions::new(), ns)
+                    .unwrap();
+            let cfg = String::from_utf8(read_file(&mut t, "/boot/grub/grub.cfg", 1 << 20).unwrap())
+                .unwrap();
+            assert!(
+                cfg.contains("linux /casper/vmlinuz rdinit=/bootyard/init"),
+                "{ns:?}: {cfg}"
+            );
+            let initrd = read_file(&mut t, "/casper/initrd", 1 << 20).unwrap();
+            assert!(initrd.ends_with(b"HOOK"));
+        }
     }
 
     #[test]

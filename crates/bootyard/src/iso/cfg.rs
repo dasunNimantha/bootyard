@@ -65,14 +65,31 @@ fn push(out: &mut Vec<String>, raw: &str, cfg_dir: &str) {
     if p.is_empty() || p.contains('$') {
         return;
     }
-    let abs = if p.starts_with('/') {
-        p.to_string()
+    // syslinux resolves relative paths against its working directory, which
+    // a CONFIG line can move (SystemRescue: `CONFIG ... APPEND /sysresccd/`
+    // then `boot/syslinux/x.cfg`). Offer the path against the config's
+    // folder and each folder above it; the caller keeps those that exist.
+    let candidates: Vec<String> = if p.starts_with('/') {
+        vec![normalize(p)]
     } else {
-        format!("{}/{p}", cfg_dir.trim_end_matches('/'))
+        let mut v = Vec::new();
+        let mut base = normalize(cfg_dir);
+        loop {
+            v.push(normalize(&format!("{}/{p}", base.trim_end_matches('/'))));
+            if base == "/" {
+                break;
+            }
+            base = match base.rsplit_once('/') {
+                Some(("", _)) | None => "/".to_string(),
+                Some((parent, _)) => parent.to_string(),
+            };
+        }
+        v
     };
-    let norm = normalize(&abs);
-    if !norm.is_empty() && !out.contains(&norm) {
-        out.push(norm);
+    for c in candidates {
+        if !c.is_empty() && !out.contains(&c) {
+            out.push(c);
+        }
     }
 }
 
@@ -89,6 +106,52 @@ pub fn normalize(p: &str) -> String {
         }
     }
     format!("/{}", parts.join("/"))
+}
+
+/// Adds `param` to every kernel command line in a GRUB or syslinux config:
+/// right after the kernel path on GRUB `linux` lines (before any `--`, which
+/// would pass it to init instead), and right after `append` on syslinux
+/// lines. Returns `None` if nothing changed.
+pub fn add_kernel_param(text: &str, param: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len() + 256);
+    let mut changed = false;
+    for line in text.split_inclusive('\n') {
+        let body = line.trim_end_matches(['\n', '\r']);
+        let eol = &line[body.len()..];
+        let indent_len = body.len() - body.trim_start().len();
+        let (indent, rest) = body.split_at(indent_len);
+        let mut words = rest.splitn(2, char::is_whitespace);
+        let first = words.next().unwrap_or("");
+        let tail = words.next().unwrap_or("");
+        let kw = first.to_ascii_lowercase();
+        let new = match kw.as_str() {
+            "linux" | "linuxefi" | "linux16"
+                if !tail.trim().is_empty() && !rest.contains(param) =>
+            {
+                let tail = tail.trim_start();
+                let (kernel, args) = tail.split_once(char::is_whitespace).unwrap_or((tail, ""));
+                let args = args.trim_start();
+                Some(format!(
+                    "{indent}{first} {kernel} {param}{}{}",
+                    if args.is_empty() { "" } else { " " },
+                    args
+                ))
+            }
+            "append" if !rest.contains(param) => {
+                Some(format!("{indent}{first} {param} {}", tail.trim_start()))
+            }
+            _ => None,
+        };
+        match new {
+            Some(n) => {
+                out.push_str(n.trim_end());
+                out.push_str(eol);
+                changed = true;
+            }
+            None => out.push_str(line),
+        }
+    }
+    changed.then_some(out)
 }
 
 /// Microcode images are loaded before the real initrd and must stay as
@@ -124,19 +187,43 @@ mod tests {
     #[test]
     fn syslinux_configs() {
         let sr = "LABEL sysresccd\nLINUX boot/x86_64/vmlinuz\nINITRD boot/intel_ucode.img,boot/amd_ucode.img,boot/x86_64/sysresccd.img\nAPPEND archisobasedir=sysresccd\n";
-        assert_eq!(
-            initrd_paths(sr, "/sysresccd"),
-            [
-                "/sysresccd/boot/intel_ucode.img",
-                "/sysresccd/boot/amd_ucode.img",
-                "/sysresccd/boot/x86_64/sysresccd.img"
-            ]
+        let p = initrd_paths(sr, "/sysresccd/boot/syslinux");
+        // Relative to the config's folder and every folder above it.
+        assert!(
+            p.contains(&"/sysresccd/boot/x86_64/sysresccd.img".to_string()),
+            "{p:?}"
         );
+        assert!(p.contains(&"/sysresccd/boot/syslinux/boot/x86_64/sysresccd.img".to_string()));
+        assert!(p.contains(&"/boot/x86_64/sysresccd.img".to_string()));
         let deb = "label install\n\tkernel /install.amd/vmlinuz\n\tappend vga=788 initrd=/install.amd/initrd.gz --- quiet\n";
         assert_eq!(initrd_paths(deb, "/isolinux"), ["/install.amd/initrd.gz"]);
         assert_eq!(
             includes("include txt.cfg\nINCLUDE ../menu.cfg\n", "/isolinux"),
-            ["/isolinux/txt.cfg", "/menu.cfg"]
+            ["/isolinux/txt.cfg", "/txt.cfg", "/menu.cfg"]
+        );
+    }
+
+    #[test]
+    fn kernel_params() {
+        let g = "menuentry x {\n\tlinux\t/casper/vmlinuz  --- quiet splash\n\tinitrd /casper/initrd\n}\n";
+        let n = add_kernel_param(g, "rdinit=/bootyard/init").unwrap();
+        assert!(
+            n.contains("\tlinux /casper/vmlinuz rdinit=/bootyard/init --- quiet splash\n"),
+            "{n}"
+        );
+        assert!(n.contains("\tinitrd /casper/initrd\n"));
+        // Idempotent.
+        assert!(add_kernel_param(&n, "rdinit=/bootyard/init").is_none());
+        let s = "LABEL a\r\n  KERNEL /v\r\n  APPEND initrd=/i quiet\r\n";
+        let n = add_kernel_param(s, "rdinit=/bootyard/init").unwrap();
+        assert!(
+            n.contains("  APPEND rdinit=/bootyard/init initrd=/i quiet\r\n"),
+            "{n:?}"
+        );
+        assert!(add_kernel_param("set timeout=5\n", "x").is_none());
+        assert_eq!(
+            add_kernel_param("linux /vmlinuz\n", "p").as_deref(),
+            Some("linux /vmlinuz p\n")
         );
     }
 

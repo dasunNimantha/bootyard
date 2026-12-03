@@ -18,6 +18,8 @@ pub struct Config {
     pub address: Option<Ipv4Addr>,
     #[serde(default = "default_http_port")]
     pub http_port: u16,
+    #[serde(default = "default_nbd_port")]
+    pub nbd_port: u16,
     #[serde(default = "default_iso_dir")]
     pub iso_dir: PathBuf,
     #[serde(default = "default_state_dir")]
@@ -99,6 +101,9 @@ impl Default for Menu {
 
 fn default_http_port() -> u16 {
     80
+}
+fn default_nbd_port() -> u16 {
+    10809
 }
 fn default_iso_dir() -> PathBuf {
     PathBuf::from("/srv/bootyard/iso")

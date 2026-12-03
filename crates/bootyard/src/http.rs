@@ -331,7 +331,7 @@ mod tests {
     async fn ranges() {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("f.iso");
-        let data: Vec<u8> = (0..10_000u32).map(|i| (i % 256) as u8).collect();
+        let data: Vec<u8> = (0..10_240u32).map(|i| (i % 256) as u8).collect();
         std::fs::write(&p, &data).unwrap();
         let n = data.len() as u64;
 
@@ -342,7 +342,7 @@ mod tests {
 
         let r = get_range(&p, n, Some("bytes=2048-4095"), false).await;
         assert_eq!(r.status(), StatusCode::PARTIAL_CONTENT);
-        assert_eq!(r.headers()[header::CONTENT_RANGE], "bytes 2048-4095/10000");
+        assert_eq!(r.headers()[header::CONTENT_RANGE], "bytes 2048-4095/10240");
         assert_eq!(r.headers()[header::CONTENT_LENGTH], "2048");
         assert_eq!(
             to_bytes(r.into_body(), usize::MAX).await.unwrap(),
@@ -357,10 +357,10 @@ mod tests {
 
         let r = get_range(&p, n, Some("bytes=20000-30000"), false).await;
         assert_eq!(r.status(), StatusCode::RANGE_NOT_SATISFIABLE);
-        assert_eq!(r.headers()[header::CONTENT_RANGE], "bytes */10000");
+        assert_eq!(r.headers()[header::CONTENT_RANGE], "bytes */10240");
 
         let r = get_range(&p, n, None, true).await;
-        assert_eq!(r.headers()[header::CONTENT_LENGTH], "10000");
+        assert_eq!(r.headers()[header::CONTENT_LENGTH], "10240");
         assert!(
             to_bytes(r.into_body(), usize::MAX)
                 .await

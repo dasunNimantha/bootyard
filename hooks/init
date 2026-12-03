@@ -1,0 +1,79 @@
+#!/bootyard/busybox sh
+# bootyard Linux hook: runs first (rdinit=/bootyard/init), attaches the ISO
+# from the bootyard server as /dev/nbd0, then hands over to the
+# distribution's own /init, which finds its medium on that disk.
+#
+# Settings come from /bootyard/config (written per image by the server):
+#   SERVER, HTTP_PORT, NBD_PORT, EXPORT, IMAGE
+export PATH=/sbin:/usr/sbin:/bin:/usr/bin:/bootyard/bin
+BB=/bootyard/busybox
+. /bootyard/config
+
+$BB mkdir -p /proc /sys /dev /run /bootyard/bin
+$BB mount -t proc proc /proc
+$BB mount -t sysfs sysfs /sys
+$BB mount -t devtmpfs devtmpfs /dev 2>/dev/null || $BB mount -t tmpfs tmpfs /dev
+for a in sh ip udhcpc nbd-client wget sleep cat ls grep sed mkdir ln; do
+	$BB ln -sf $BB /bootyard/bin/$a 2>/dev/null
+done
+
+log() { echo "bootyard: $*" >/dev/kmsg 2>/dev/null || echo "bootyard: $*"; }
+event() { $BB wget -q -T 3 -O /dev/null "http://$SERVER:$HTTP_PORT/event?stage=$1&mac=$MAC&iso=$IMAGE" 2>/dev/null; }
+
+# Drivers: the distribution's own modprobe and modules (they are in its
+# initrd, unpacked before ours). Load what the PCI devices ask for, and nbd.
+MODPROBE=$(command -v modprobe)
+if [ -n "$MODPROBE" ]; then
+	for m in $($BB cat /sys/bus/pci/devices/*/modalias 2>/dev/null | $BB sort -u); do
+		$MODPROBE -q -b "$m" 2>/dev/null
+	done
+	$MODPROBE -q nbd nbds_max=4 2>/dev/null
+fi
+
+# Network: DHCP on each wired interface until the server answers.
+MAC=
+IFACE=
+for try in 1 2 3 4 5 6 7 8 9 10; do
+	for d in /sys/class/net/*; do
+		i=${d##*/}
+		case "$i" in lo|wl*|ww*|docker*|virbr*) continue ;; esac
+		$BB ip link set "$i" up 2>/dev/null
+		if $BB udhcpc -i "$i" -n -q -t 3 -T 2 -s /bootyard/udhcpc.script >/dev/null 2>&1 \
+			&& $BB wget -q -T 3 -O /dev/null "http://$SERVER:$HTTP_PORT/event?stage=hook-net&iso=$IMAGE" 2>/dev/null; then
+			IFACE=$i
+			MAC=$($BB cat "$d/address")
+			break 2
+		fi
+	done
+	$BB sleep 2
+done
+if [ -z "$IFACE" ]; then
+	log "no network to $SERVER: continuing without the network disk"
+else
+	log "network up on $IFACE ($MAC)"
+	event hook-net
+	# Attach the image. -p: reconnect if the connection drops.
+	[ -e /dev/nbd0 ] || $BB mknod /dev/nbd0 b 43 0 2>/dev/null
+	if $BB nbd-client -N "$EXPORT" -b 2048 -p "$SERVER" "$NBD_PORT" /dev/nbd0; then
+		log "attached $IMAGE as /dev/nbd0"
+		event hook-nbd
+	else
+		log "could not attach the image"
+		event hook-nbd-failed
+	fi
+	# Keep the live system's network managers away from this interface:
+	# dropping its address would cut the root disk off.
+	$BB mkdir -p /run/NetworkManager/conf.d /run/systemd/network
+	printf '[keyfile]\nunmanaged-devices=mac:%s\n' "$MAC" >/run/NetworkManager/conf.d/90-bootyard.conf
+	printf '[Match]\nMACAddress=%s\n\n[Link]\nUnmanaged=yes\n' "$MAC" >/run/systemd/network/05-bootyard.network
+fi
+
+# Hand over: leave /run (it is carried into the live system), undo the rest.
+$BB umount /dev 2>/dev/null
+$BB umount /sys 2>/dev/null
+$BB umount /proc 2>/dev/null
+for i in /init /sbin/init /linuxrc; do
+	[ -x "$i" ] && [ "$i" != /bootyard/init ] && exec "$i" "$@"
+done
+log "no init found to hand over to"
+exec $BB sh

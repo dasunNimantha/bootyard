@@ -69,7 +69,7 @@ fn check(path: PathBuf) -> Result<(), String> {
     );
     let lib = bootyard::library::Library::new(
         cfg.iso_dir.clone(),
-        std::sync::Arc::new(|_: &bootyard::iso::Analysis| Vec::new()),
+        std::sync::Arc::new(|_: &str, _: &bootyard::iso::Analysis| Vec::new()),
     );
     let items = lib.items();
     println!("{} image(s) in {}:", items.len(), cfg.iso_dir.display());
@@ -121,12 +121,40 @@ fn serve(path: PathBuf) -> Result<(), String> {
         let app = http::router(shared.clone()).into_make_service_with_connect_info::<SocketAddr>();
         let http_task = async move { axum::serve(listener, app).await };
 
+        let nbd_addr = SocketAddr::from((Ipv4Addr::UNSPECIFIED, shared.cfg.nbd_port));
+        let nbd_listener = tokio::net::TcpListener::bind(nbd_addr)
+            .await
+            .map_err(|e| format!("NBD bind {nbd_addr}: {e}"))?;
+        let nbd_task = bootyard::nbd::serve(nbd_listener, Arc::new(NbdExports(shared.clone())));
+
         let dhcp_task = dhcp::run(shared.clone());
         tokio::select! {
             r = dhcp_task => r.map_err(|e| format!("DHCP: {e}")),
             r = tftp_task => r.map_err(|e| format!("TFTP: {e}")),
             r = http_task => r.map_err(|e| format!("HTTP: {e}")),
+            r = nbd_task => r.map_err(|e| format!("NBD: {e}")),
             _ = tokio::signal::ctrl_c() => { tracing::info!("stopping"); Ok(()) }
         }
     })
+}
+
+/// NBD exports: the library's images, with attach events.
+struct NbdExports(Arc<Shared>);
+
+impl bootyard::nbd::Exports for NbdExports {
+    fn get(&self, name: &str) -> Option<bootyard::nbd::Export> {
+        bootyard::nbd::Exports::get(&*self.0.library, name)
+    }
+
+    fn names(&self) -> Vec<String> {
+        bootyard::nbd::Exports::names(&*self.0.library)
+    }
+
+    fn attached(&self, peer: SocketAddr, name: &str) {
+        let ip = match peer {
+            SocketAddr::V4(a) => Some(*a.ip()),
+            SocketAddr::V6(_) => None,
+        };
+        self.0.event(None, ip, "nbd-attach", name.to_string());
+    }
 }

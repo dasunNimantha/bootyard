@@ -57,3 +57,23 @@ running and looking for its live medium (found over NBD in slice 3).
 Use `next ISO` in byt.sh scenarios to pick an image by name (writes the
 one-shot `<state_dir>/next/<mac>` file); counting menu keys breaks when
 entries are greyed out.
+
+### Slice 3: Linux live over NBD (2026-12-03)
+
+The hook (`rdinit=/bootyard/init`) loads the distribution's own NIC and nbd
+modules, runs DHCP, attaches the virtual image as `/dev/nbd0` and hands over
+to the distribution's init. That init finds its medium by label or by
+scanning.
+
+| ISO | UEFI x64 + Secure Boot | BIOS |
+|---|---|---|
+| Ubuntu 26.04 | live desktop + installer | live desktop + installer |
+| Mint 22.2 | live Cinnamon desktop | — |
+| Manjaro 25.0.3 | unsigned (needs Secure Boot off) | live desktop ("Welcome to Manjaro") |
+| SystemRescue 13.03 | unsigned (needs Secure Boot off) | root shell (autologin) |
+| Kali 2026.1 installer | unsigned | installer starts, then needs its CD: not yet (the d-i initrd has no NIC/nbd modules) |
+
+Fixes found on the way:
+- appended archives must start 4-byte aligned (initrds are zero-padded to 512);
+- syslinux resolves relative paths against a working directory that `CONFIG` can move, so relative paths are tried against every parent folder;
+- QEMU's iPXE ROM is upgraded to the pinned iPXE first.

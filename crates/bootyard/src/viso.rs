@@ -33,7 +33,8 @@ pub struct VirtualImage {
 }
 
 impl VirtualImage {
-    /// The base file of `base_len` bytes, unchanged.
+    /// The base file of `base_len` bytes, padded with zeros to a whole
+    /// sector (block clients stall on a partial last block).
     pub fn new(base_len: u64) -> Self {
         let segs = if base_len == 0 {
             Vec::new()
@@ -44,10 +45,15 @@ impl VirtualImage {
                 src: Source::Base(0),
             }]
         };
-        VirtualImage {
+        let mut v = VirtualImage {
             segs,
             len: base_len,
+        };
+        let end = base_len.div_ceil(SECTOR) * SECTOR;
+        if end > base_len {
+            v.push_bytes(Arc::from(vec![0u8; (end - base_len) as usize]));
         }
+        v
     }
 
     pub fn len(&self) -> u64 {
@@ -205,12 +211,19 @@ mod tests {
 
     #[test]
     fn unchanged_reads_the_base() {
-        let (f, data) = base(10_000);
-        let v = VirtualImage::new(10_000);
+        let (f, data) = base(10_240);
+        let v = VirtualImage::new(10_240);
         assert_eq!(v.materialize(f.as_file()).unwrap(), data);
         let mut b = [0u8; 100];
-        assert_eq!(v.read_at(f.as_file(), 9_950, &mut b).unwrap(), 50);
-        assert_eq!(v.read_at(f.as_file(), 10_000, &mut b).unwrap(), 0);
+        assert_eq!(v.read_at(f.as_file(), 10_190, &mut b).unwrap(), 50);
+        assert_eq!(v.read_at(f.as_file(), 10_240, &mut b).unwrap(), 0);
+        // An odd-sized base is padded to a whole sector.
+        let (f, data) = base(10_000);
+        let v = VirtualImage::new(10_000);
+        assert_eq!(v.len(), 10_240);
+        let m = v.materialize(f.as_file()).unwrap();
+        assert_eq!(&m[..10_000], &data[..]);
+        assert!(m[10_000..].iter().all(|b| *b == 0));
     }
 
     #[test]

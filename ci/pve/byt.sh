@@ -11,9 +11,11 @@
 #   sleep SECS
 #   shot                force a frame now
 #   next ISO            make the VM's next menu boot ISO (relative path)
+#   keep                leave the VM running at the end (default: stop it)
 # Output: /root/byt/runs/NAME/{frames/*.ppm,events.log,timeline.txt}
 set -u
 VMID=$1 NAME=$2 STEPS=$3
+KEEP=0
 CT=${BYT_CT:-127}
 OUT=/root/byt/runs/$NAME
 rm -rf "$OUT"; mkdir -p "$OUT/frames"
@@ -61,11 +63,12 @@ for step in "${parts[@]}"; do
 		pct exec "$CT" -- sh -c "mkdir -p /var/lib/bootyard/next && printf '%s' '$*' > /var/lib/bootyard/next/$mac"
 		log "next boot of $mac: $*" ;;
 	shot) qm monitor "$VMID" <<<"screendump $OUT/frames/9999_$(ts | tr -d ' ')_shot.ppm" >/dev/null 2>&1; log "shot" ;;
+	keep) KEEP=1; log "VM will be left running" ;;
 	"") ;;
 	*) log "unknown step: $cmd" ;;
 	esac
 done
 rm -f "$OUT/.rec"; sleep 1.5
-qm stop "$VMID" >/dev/null 2>&1
+[ "${KEEP:-0}" = 1 ] || qm stop "$VMID" >/dev/null 2>&1
 events | sed 's/^[^ ]* *//' >"$OUT/events.log"
 log "done: $(ls "$OUT/frames" | wc -l) frames"
