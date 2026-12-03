@@ -266,6 +266,7 @@ pub fn stage_label(stage: &str, detail: &str) -> (String, &'static str) {
     let s = |t: &str| t.to_string();
     match stage {
         "dhcp-offer" | "dhcp-ack" | "pxe-ack" => (s("DHCP"), ""),
+        "dhcp-lease" => (s("address lease"), ""),
         "dhcp-nak" => (s("DHCP refused"), "warn"),
         "tftp" => (s("TFTP"), ""),
         "upgrade" => (s("iPXE upgraded"), ""),
@@ -275,7 +276,8 @@ pub fn stage_label(stage: &str, detail: &str) -> (String, &'static str) {
         "boot" => (format!("booting {detail}"), "blue"),
         "local" => (s("booting from disk"), "blue"),
         "hook-net" => (s("network up"), ""),
-        "nbd-attach" | "hook-nbd" => (s("ISO attached"), "ok"),
+        "nbd-attach" => (s("disk connected"), ""),
+        "hook-nbd" => (s("ISO attached"), "ok"),
         "hook-nbd-failed" => (s("ISO attach failed"), "bad"),
         "win-boot" => (s("Windows PE"), "blue"),
         "agent-start" => (s("Windows agent started"), ""),

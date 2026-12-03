@@ -111,23 +111,37 @@ async fn serve(
         if let (Some(ip), Some(arch)) = (ip, req.arch) {
             shared.set_ip_arch(ip, arch);
         }
-        if kind == MessageType::Offer || kind == MessageType::Ack || kind == MessageType::Nak {
-            let what = match (port, kind) {
-                (Port::Pxe, _) => "pxe-ack",
-                (_, MessageType::Offer) => "dhcp-offer",
-                (_, MessageType::Ack) => "dhcp-ack",
-                _ => "dhcp-nak",
-            };
-            let arch = req
-                .arch
-                .map(|a| a.to_string())
-                .unwrap_or_else(|| "?".into());
-            let detail = match reply.boot_file() {
-                None => format!("{arch}, no boot file"),
-                Some(f) => format!(
-                    "{arch}{}, file {f}",
+        // One event per exchange: the ACK in full mode (its OFFER would only
+        // repeat it), the OFFER in proxy mode (there is no ACK from us).
+        let record = match (port, kind) {
+            (Port::Pxe, _) => true,
+            (_, MessageType::Offer) => shared.cfg.dhcp.mode == DhcpMode::Proxy,
+            (_, MessageType::Ack | MessageType::Nak) => true,
+            _ => false,
+        };
+        if record {
+            let detail = match (reply.boot_file(), req.arch) {
+                (None, _) => {
+                    let who = req.hostname.clone().or_else(|| req.vendor_class.clone());
+                    shared.event(
+                        Some(req.mac),
+                        ip,
+                        "dhcp-lease",
+                        who.map(|w| format!("address only ({w})"))
+                            .unwrap_or_else(|| "address only".into()),
+                    );
+                    continue;
+                }
+                (Some(f), arch) => format!(
+                    "{}{}, file {f}",
+                    arch.map(|a| a.to_string()).unwrap_or_else(|| "?".into()),
                     if req.is_ipxe { " (iPXE)" } else { "" }
                 ),
+            };
+            let what = match kind {
+                MessageType::Nak => "dhcp-nak",
+                _ if port == Port::Pxe => "pxe-ack",
+                _ => "dhcp-ack",
             };
             shared.event(Some(req.mac), ip, what, detail);
         }

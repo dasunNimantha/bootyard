@@ -39,7 +39,7 @@ for try in 1 2 3 4 5 6 7 8 9 10; do
 		case "$i" in lo|wl*|ww*|docker*|virbr*) continue ;; esac
 		$BB ip link set "$i" up 2>/dev/null
 		if $BB udhcpc -i "$i" -n -q -t 3 -T 2 -s /bootyard/udhcpc.script >/dev/null 2>&1 \
-			&& $BB wget -q -T 3 -O /dev/null "http://$SERVER:$HTTP_PORT/event?stage=hook-net&iso=$IMAGE" 2>/dev/null; then
+			&& $BB wget -q -T 3 -O /dev/null "http://$SERVER:$HTTP_PORT/event?iso=$IMAGE" 2>/dev/null; then
 			IFACE=$i
 			MAC=$($BB cat "$d/address")
 			break 2
