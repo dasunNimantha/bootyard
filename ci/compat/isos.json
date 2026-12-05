@@ -85,5 +85,33 @@
   "id": "gparted-live",
   "name": "GParted Live",
   "url": "https://downloads.sourceforge.net/gparted/gparted-live-1.7.0-1-amd64.iso"
+ },
+ {
+  "id": "manjaro-kde",
+  "name": "Manjaro KDE",
+  "index": "https://download.manjaro.org/kde/",
+  "subdir": "[0-9]+\\.[0-9.]+/",
+  "pattern": "manjaro-kde-[0-9.]+-[0-9]+-linux[0-9]+\\.iso"
+ },
+ {
+  "id": "manjaro-gnome",
+  "name": "Manjaro GNOME",
+  "index": "https://download.manjaro.org/gnome/",
+  "subdir": "[0-9]+\\.[0-9.]+/",
+  "pattern": "manjaro-gnome-[0-9.]+-[0-9]+-linux[0-9]+\\.iso"
+ },
+ {
+  "id": "systemrescue",
+  "name": "SystemRescue",
+  "index": "https://sourceforge.net/projects/systemrescuecd/files/sysresccd-x86/",
+  "subdir": "[0-9]+\\.[0-9]+(\\.[0-9]+)?/",
+  "pattern": "systemrescue-[0-9.]+-amd64\\.iso",
+  "base": "https://downloads.sourceforge.net/project/systemrescuecd/sysresccd-x86/"
+ },
+ {
+  "id": "rocky-9-minimal",
+  "name": "Rocky Linux 9 minimal",
+  "index": "https://dl.rockylinux.org/pub/rocky/9/isos/x86_64/",
+  "pattern": "Rocky-9[0-9.]*-x86_64-minimal\\.iso"
  }
 ]

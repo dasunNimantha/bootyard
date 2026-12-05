@@ -33,10 +33,20 @@ stop() { # message: record a failure before the ISO could be checked
 }
 
 if [ -z "$url" ]; then
-	page=$(curl -fsSL --retry 3 --max-time 60 "$index") || stop "download page not reachable: $index"
+	# Optional: newest version folder first ("subdir" pattern), the file inside
+	# it ("pattern"); "base" is the download prefix when it differs from the index.
+	subdir=$(printf '%s' "$entry" | jq -r '.subdir // empty')
+	base=$(printf '%s' "$entry" | jq -r '.base // empty')
+	sub=
+	if [ -n "$subdir" ]; then
+		page=$(curl -fsSL --retry 3 --max-time 60 "$index") || stop "download page not reachable: $index"
+		sub=$(printf '%s' "$page" | grep -oE "$subdir" | sort -uV | tail -1)
+		[ -n "$sub" ] || stop "no folder matching $subdir at $index"
+	fi
+	page=$(curl -fsSL --retry 3 --max-time 60 "$index$sub") || stop "download page not reachable: $index$sub"
 	file=$(printf '%s' "$page" | grep -oE "$pattern" | sort -uV | tail -1)
-	[ -n "$file" ] || stop "no file matching $pattern at $index"
-	url="$index$file"
+	[ -n "$file" ] || stop "no file matching $pattern at $index$sub"
+	url="${base:-$index}$sub$file"
 fi
 echo "$id: $url"
 
