@@ -58,6 +58,10 @@ fn inspect_one(dir: &Path, img: &crate::catalog::Image) -> Value {
             problems.push("no kernel command line could be patched".into());
         }
     }
+    if a.kind == iso::Kind::Other {
+        problems
+            .push("not recognised: no initrd found in the boot configs, so no network hook".into());
+    }
     if !a.bios && a.efi.is_empty() {
         problems.push("neither BIOS nor UEFI boot loader found".into());
     }

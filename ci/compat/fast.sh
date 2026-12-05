@@ -70,6 +70,15 @@ interface = "lo"
 iso_dir = "$dir/iso"
 state_dir = "$dir/state"
 TOML
+# Diagnostics for CI logs: what the boot configs of an unrecognised image say.
+if command -v isoinfo >/dev/null 2>&1 && [ "${DIAG:-0}" = 1 ]; then
+	echo "--- diag $id: files"
+	isoinfo -i "$dir/iso/$(ls "$dir/iso")" -R -f 2>/dev/null | grep -iE '\.(cfg|conf)$|loader|syslinux|grub' | head -60
+	for c in $(isoinfo -i "$dir/iso/$(ls "$dir/iso")" -R -f 2>/dev/null | grep -iE '(loader/entries/.*\.conf|syslinux/.*\.cfg|grub/grub\.cfg|isolinux/.*\.cfg)$' | head -8); do
+		echo "--- diag $id: $c"
+		isoinfo -i "$dir/iso/$(ls "$dir/iso")" -R -x "$c" 2>/dev/null | head -c 3000
+	done
+fi
 res=$("$bin" check --json --config "$dir/config.toml" 2>"$dir/err") || stop "bootyard check failed: $(head -c 300 "$dir/err")"
 [ -n "$res" ] || stop "bootyard found no image"
 printf '%s\n' "$res" | head -n1 |
