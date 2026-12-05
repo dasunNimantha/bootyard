@@ -40,9 +40,14 @@ if [ -z "$url" ]; then
 fi
 echo "$id: $url"
 
-# Total size from a one-byte range request.
-size=$(curl -fsSL --retry 3 --max-time 60 -r 0-0 -D - -o /dev/null "$url" 2>/dev/null |
-	tr -d '\r' | awk 'tolower($1)=="content-range:" { split($NF, a, "/"); s = a[2] } END { print s }')
+# Total size from a one-byte range request (mirrors and redirectors are
+# flaky: a few attempts).
+size=
+for _ in 1 2 3 4 5; do
+	size=$(curl -fsSL --retry 2 --max-time 60 -r 0-0 -D - -o /dev/null "$url" 2>/dev/null |
+		tr -d '\r' | awk 'tolower($1)=="content-range:" { split($NF, a, "/"); s = a[2] } END { print s }')
+	case "$size" in '' | *[!0-9]*) sleep 10 ;; *) break ;; esac
+done
 case "$size" in '' | *[!0-9]*) stop "can't get the size of $url (no range support?)" ;; esac
 
 dir=$(mktemp -d)
