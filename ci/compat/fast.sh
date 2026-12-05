@@ -17,6 +17,9 @@ head_mb=${4:-700}
 mkdir -p "$out"
 entry=$(jq -c --arg id "$id" '.[] | select(.id==$id)' ci/compat/isos.json)
 [ -n "$entry" ] || { echo "no such id: $id" >&2; exit 2; }
+# Some images keep their boot files late: a larger head for those.
+more=$(printf '%s' "$entry" | jq -r '.head_mb // empty')
+[ -n "$more" ] && [ "$more" -gt "$head_mb" ] && head_mb=$more
 name=$(printf '%s' "$entry" | jq -r .name)
 url=$(printf '%s' "$entry" | jq -r '.url // empty')
 index=$(printf '%s' "$entry" | jq -r '.index // empty')
