@@ -20,7 +20,7 @@
   {"id": "kali-installer", "name": "Kali Linux installer",
    "index": "https://cdimage.kali.org/current/", "pattern": "kali-linux-[0-9.]+-installer-amd64\\.iso"},
   {"id": "kali-live", "name": "Kali Linux live",
-   "index": "https://cdimage.kali.org/current/", "pattern": "kali-linux-[0-9.]+-live-amd64\\.iso"},
+   "index": "https://cdimage.kali.org/kali-2026.3/", "pattern": "kali-linux-[0-9.]+-live-amd64\\.iso"},
   {"id": "alpine-standard", "name": "Alpine Linux standard",
    "index": "https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86_64/", "pattern": "alpine-standard-[0-9.]+-x86_64\\.iso"},
   {"id": "almalinux-live", "name": "AlmaLinux 9 Live (GNOME)",

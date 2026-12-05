@@ -46,10 +46,18 @@ dir=$(mktemp -d)
 f=$dir/$(basename "${url%%\?*}")
 want=$((head_mb * 1048576))
 [ "$want" -gt "$size" ] && want=$size
-# `head -c` ends the transfer early even if a server ignores the range.
-curl -fsSL --retry 3 --max-time 900 -r "0-$((want - 1))" "$url" | head -c "$want" >"$dir/part" ||
-	stop "download of the first $head_mb MB failed"
-[ "$(wc -c <"$dir/part")" -ge "$want" ] || stop "short download: got $(wc -c <"$dir/part") of $want bytes"
+# Resumable: slow mirrors cut transfers short, so each attempt continues
+# where the last one stopped. `head -c` ends the transfer at the wanted size
+# even if a server ignores the range.
+: >"$dir/part"
+try=0
+while [ "$(wc -c <"$dir/part")" -lt "$want" ] && [ "$try" -lt 8 ]; do
+	try=$((try + 1))
+	have=$(wc -c <"$dir/part")
+	curl -fsSL --max-time 600 --speed-limit 51200 --speed-time 30 -r "$have-$((want - 1))" "$url" |
+		head -c "$((want - have))" >>"$dir/part" || true
+done
+[ "$(wc -c <"$dir/part")" -ge "$want" ] || stop "short download after $try attempts: got $(wc -c <"$dir/part") of $want bytes"
 truncate -s "$size" "$f"
 dd if="$dir/part" of="$f" conv=notrunc status=none
 rm -f "$dir/part"
