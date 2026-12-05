@@ -24,6 +24,8 @@ jobs:
       - run: ci/fetch-assets.sh && ci/build-busybox.sh && ci/build-agent.sh
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: qemu-img (NBD interop test)
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends qemu-utils
       - run: cargo test --workspace --locked
 
   musl:

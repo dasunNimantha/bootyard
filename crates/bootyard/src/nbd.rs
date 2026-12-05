@@ -449,7 +449,11 @@ mod tests {
         })
         .await
         .unwrap();
-        let Ok(out) = out else {
+        // 127: `timeout` could not find qemu-img.
+        let Ok(out) = out.map(|o| (o.status.code() != Some(127)).then_some(o)) else {
+            return;
+        };
+        let Some(out) = out else {
             eprintln!("qemu-img not installed, skipped");
             return;
         };
