@@ -18,7 +18,7 @@ docker run --rm -e CARGO_HOME=/cargo \
 	-e CARGO_TARGET_DIR=/src/target/win "$IMG" sh -euc '
 	rustup target add x86_64-pc-windows-gnu >/dev/null 2>&1
 	cargo build -q --release --locked -p yard-agent --target x86_64-pc-windows-gnu
-	chown -R '"$(id -u):$(id -g)"' /src/target/win
+	chown -R '"$(id -u):$(id -g)"' /src/target/win /cargo/registry
 '
 mkdir -p assets/dist
 cp target/win/x86_64-pc-windows-gnu/release/yard-agent.exe assets/dist/yard-agent.x86_64.exe

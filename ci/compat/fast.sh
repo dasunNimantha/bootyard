@@ -1,0 +1,72 @@
+#!/bin/sh
+# Fast ISO check: fetches only the first HEAD_MB of an ISO (by HTTP range,
+# the rest of the file stays a hole in a sparse file) and runs
+# `bootyard check --json` on it. ISO layout, boot loaders, initrds and kernel
+# command lines are at the front of the image, so this finds most
+# incompatibilities without downloading gigabytes.
+#
+#   ci/compat/fast.sh ID path/to/bootyard OUT_DIR [HEAD_MB]
+#
+# Runs on CI runners: never on a developer machine's disk or network.
+set -u
+cd "$(dirname "$0")/../.."
+id=${1:?usage: $0 ID bootyard OUT_DIR [HEAD_MB]}
+bin=$(realpath "${2:?}")
+out=${3:?}
+head_mb=${4:-700}
+mkdir -p "$out"
+entry=$(jq -c --arg id "$id" '.[] | select(.id==$id)' ci/compat/isos.json)
+[ -n "$entry" ] || { echo "no such id: $id" >&2; exit 2; }
+name=$(printf '%s' "$entry" | jq -r .name)
+url=$(printf '%s' "$entry" | jq -r '.url // empty')
+index=$(printf '%s' "$entry" | jq -r '.index // empty')
+pattern=$(printf '%s' "$entry" | jq -r '.pattern // empty')
+
+stop() { # message: record a failure before the ISO could be checked
+	jq -nc --arg id "$id" --arg name "$name" --arg url "$url" --arg m "$1" \
+		'{id:$id, name:$name, url:$url, ok:false, problems:[$m]}' >"$out/$id.json"
+	echo "FAIL $id: $1"
+	exit 1
+}
+
+if [ -z "$url" ]; then
+	page=$(curl -fsSL --retry 3 --max-time 60 "$index") || stop "download page not reachable: $index"
+	file=$(printf '%s' "$page" | grep -oE "$pattern" | sort -uV | tail -1)
+	[ -n "$file" ] || stop "no file matching $pattern at $index"
+	url="$index$file"
+fi
+echo "$id: $url"
+
+# Total size from a one-byte range request.
+size=$(curl -fsSL --retry 3 --max-time 60 -r 0-0 -D - -o /dev/null "$url" 2>/dev/null |
+	tr -d '\r' | awk 'tolower($1)=="content-range:" { split($NF, a, "/"); s = a[2] } END { print s }')
+case "$size" in '' | *[!0-9]*) stop "can't get the size of $url (no range support?)" ;; esac
+
+dir=$(mktemp -d)
+f=$dir/$(basename "${url%%\?*}")
+want=$((head_mb * 1048576))
+[ "$want" -gt "$size" ] && want=$size
+# `head -c` ends the transfer early even if a server ignores the range.
+curl -fsSL --retry 3 --max-time 900 -r "0-$((want - 1))" "$url" | head -c "$want" >"$dir/part" ||
+	stop "download of the first $head_mb MB failed"
+[ "$(wc -c <"$dir/part")" -ge "$want" ] || stop "short download: got $(wc -c <"$dir/part") of $want bytes"
+truncate -s "$size" "$f"
+dd if="$dir/part" of="$f" conv=notrunc status=none
+rm -f "$dir/part"
+touch -d '-1 minute' "$f"
+
+mkdir -p "$dir/iso" "$dir/state"
+mv "$f" "$dir/iso/"
+cat >"$dir/config.toml" <<TOML
+interface = "lo"
+iso_dir = "$dir/iso"
+state_dir = "$dir/state"
+TOML
+res=$("$bin" check --json --config "$dir/config.toml" 2>"$dir/err") || stop "bootyard check failed: $(head -c 300 "$dir/err")"
+[ -n "$res" ] || stop "bootyard found no image"
+printf '%s\n' "$res" | head -n1 |
+	jq -c --arg id "$id" --arg name "$name" --arg url "$url" --argjson head "$head_mb" \
+		'. + {id:$id, name:$name, url:$url, head_mb:$head}' >"$out/$id.json"
+cat "$out/$id.json"
+rm -rf "$dir"
+[ "$(jq -r .ok "$out/$id.json")" = true ]

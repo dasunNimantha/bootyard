@@ -35,6 +35,10 @@ enum Cmd {
     Check {
         #[arg(long, default_value = config::DEFAULT_PATH)]
         config: PathBuf,
+        /// One JSON object per image (for the compatibility lab): what the
+        /// ISO was recognised as, and whether the boot image could be built.
+        #[arg(long)]
+        json: bool,
     },
     /// Remove the admin UI account (machines and events are kept); the
     /// next start makes a new setup token.
@@ -56,7 +60,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let r = match cli.cmd {
         Cmd::Serve { config } => serve(config),
-        Cmd::Check { config } => check(config),
+        Cmd::Check { config, json } => check(config, json),
         Cmd::ResetAdmin { config } => reset_admin(config),
     };
     match r {
@@ -68,8 +72,11 @@ fn main() -> ExitCode {
     }
 }
 
-fn check(path: PathBuf) -> Result<(), String> {
+fn check(path: PathBuf, json: bool) -> Result<(), String> {
     let cfg = Config::load(&path)?;
+    if json {
+        return check_json(&cfg);
+    }
     let iface = net::lookup_iface(&cfg.interface, cfg.address).map_err(|e| e.to_string())?;
     println!(
         "interface {} ({}/{}), DHCP {:?}",
@@ -88,6 +95,14 @@ fn check(path: PathBuf) -> Result<(), String> {
             bootyard::library::Status::Failed(e) => format!("not usable: {e}"),
         };
         println!("  {}  ({})", i.image.rel, what);
+    }
+    Ok(())
+}
+
+/// `check --json`: one JSON line per image (see `bootyard::compat`).
+fn check_json(cfg: &Config) -> Result<(), String> {
+    for line in bootyard::compat::inspect(&cfg.iso_dir) {
+        println!("{line}");
     }
     Ok(())
 }

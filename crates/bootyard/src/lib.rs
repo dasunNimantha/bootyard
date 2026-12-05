@@ -6,6 +6,7 @@ pub mod arch;
 pub mod assets;
 pub mod boot;
 pub mod catalog;
+pub mod compat;
 pub mod config;
 pub mod config_edit;
 pub mod cpio;

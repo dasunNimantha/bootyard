@@ -1,0 +1,85 @@
+name: ISO compatibility
+
+# Checks many distributions' ISOs against bootyard. Each job fetches only the
+# first part of one ISO (HTTP range requests) and checks that bootyard
+# recognises it and can build its network boot image. Weekly, on demand, and
+# when the lab itself changes. The results table is in each run's summary.
+
+on:
+  schedule:
+    - cron: "0 4 * * 1"
+  workflow_dispatch:
+    inputs:
+      head_mb:
+        description: "How many MB of each ISO to read"
+        default: "700"
+  push:
+    paths:
+      - "ci/compat/**"
+      - ".github/workflows/compat.yml"
+      - "crates/bootyard/src/iso/**"
+      - "crates/bootyard/src/compat.rs"
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    outputs:
+      ids: ${{ steps.ids.outputs.ids }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: ids
+        run: echo "ids=$(jq -c '[.[].id]' ci/compat/isos.json)" >> "$GITHUB_OUTPUT"
+
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: ci/fetch-assets.sh && ci/build-busybox.sh && ci/build-agent.sh
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo build --release --locked -p bootyard
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bootyard
+          path: target/release/bootyard
+
+  fast:
+    name: ${{ matrix.id }}
+    needs: [plan, build]
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        id: ${{ fromJson(needs.plan.outputs.ids) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bootyard
+      - run: chmod +x bootyard && ci/compat/fast.sh "${{ matrix.id }}" ./bootyard results "${{ inputs.head_mb || 700 }}"
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: result-${{ matrix.id }}
+          path: results/*.json
+          if-no-files-found: ignore
+
+  report:
+    needs: fast
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: result-*
+          path: results
+      - run: |
+          python3 ci/compat/report.py results | tee compatibility.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: compatibility
+          path: compatibility.md
