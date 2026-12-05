@@ -50,7 +50,7 @@
  {
   "id": "opensuse-tumbleweed-kde",
   "name": "openSUSE Tumbleweed KDE Live",
-  "url": "https://download.opensuse.org/tumbleweed/iso/openSUSE-Tumbleweed-KDE-Live-x86_64-Current.iso"
+  "url": "https://ftp.gwdg.de/pub/opensuse/tumbleweed/iso/openSUSE-Tumbleweed-KDE-Live-x86_64-Current.iso"
  },
  {
   "id": "kali-installer",
